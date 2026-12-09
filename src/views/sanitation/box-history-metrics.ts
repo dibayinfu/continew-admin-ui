@@ -36,7 +36,6 @@ export interface BoxMetricHistory {
   from: string
   to: string
   samples: BoxHistorySample[]
-  truncated: boolean
 }
 export interface TimedBoxSample extends BoxHistorySample { timestamp: number }
 export interface BoxPointSegment { start: number, end: number, key: string, name: string, color: string }

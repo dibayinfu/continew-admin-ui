@@ -200,7 +200,7 @@ export async function syncCollectorToken(token: string) {
   if (!response.ok) throw new Error(`采集服务返回 HTTP ${response.status}`)
 }
 
-interface CollectorFetchOptions { timeoutMs?: number, maxAttempts?: number }
+interface CollectorFetchOptions { timeoutMs?: number, maxAttempts?: number, signal?: AbortSignal }
 
 async function fetchCollectorEndpoint(url: string, options: CollectorFetchOptions = {}): Promise<Response> {
   // 车辆上游偶发断连时，浏览器会直接抛出 Failed to fetch，拿不到 HTTP 响应。
@@ -211,7 +211,8 @@ async function fetchCollectorEndpoint(url: string, options: CollectorFetchOption
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 25000)
     try {
-      const response = await fetch(url, { signal: controller.signal })
+      const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
+      const response = await fetch(url, { signal })
       // 503 在采集服务中表示缺少 Token，直接交给登录流程，避免无效重试。
       if (response.status < 500 || response.status === 503 || attempt === maxAttempts - 1) {
         // fetch 在响应头到达时即完成；读取响应体也必须处于超时范围内。
@@ -224,6 +225,7 @@ async function fetchCollectorEndpoint(url: string, options: CollectorFetchOption
       }
       await response.body?.cancel()
     } catch (error) {
+      options.signal?.throwIfAborted()
       if (controller.signal.aborted) throw new Error('云端请求超时，请稍后刷新')
       lastError = error
       if (attempt === maxAttempts - 1) throw error
@@ -238,6 +240,7 @@ async function fetchCollectorEndpoint(url: string, options: CollectorFetchOption
 /** 地图统一由采集服务读取 Redis Token；登录保存成功后重试一次。 */
 export async function collectorDaasFetch(path: string, options: CollectorFetchOptions = {}): Promise<Response> {
   for (let attempt = 0; attempt < 2; attempt++) {
+    options.signal?.throwIfAborted()
     const response = await fetchCollectorEndpoint(`${COLLECTOR_API_BASE_URL}${path}`, options)
     if (response.ok) {
       daasAuth.expired = false

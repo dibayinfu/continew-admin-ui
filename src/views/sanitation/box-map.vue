@@ -408,7 +408,7 @@
             <aside class="history-visits">
               <div class="history-visits-title">经过收集点</div>
               <a-empty v-if="!historyData?.pointVisits.length" description="该时段未识别到收集点停留" />
-              <button v-for="(visit, index) in historyData?.pointVisits || []" :key="`${visit.pointId}-${visit.arrivalTime}`" type="button" class="history-visit" @click="focusHistoryVisit(visit)">
+              <button v-for="(visit, index) in historyData?.pointVisits || []" :key="index" type="button" class="history-visit" @click="focusHistoryVisit(visit)">
                 <b>{{ index + 1 }}</b><span><strong>{{ visit.pointName }}</strong><em>{{ visit.townshipName || '未匹配乡镇' }} · {{ visit.villageName || '未匹配村庄' }}</em><em>{{ formatTrackTime(visit.arrivalTime) }} ～ {{ formatTrackTime(visit.departureTime) }}</em><small>停留 {{ formatStayDuration(visit.stayMinutes) }}</small></span>
               </button>
             </aside>
@@ -478,7 +478,8 @@ import { createAiConversationId, formatBoxAnalysisSummary, type AiMapAction, typ
 
 import BoxHistoryToolbar from './components/BoxHistoryToolbar.vue'
 import BoxHistoryIcon from './components/BoxHistoryIcon.vue'
-import { historyTimeRange, type BoxHistoryTimeRange, type BoxHistoryMetric, type BoxHistoryDays, type BoxHistoryView } from './box-history-metrics'
+import { loadOfficialBoxTrack, type HistoryTrackPoint, type HistoryPointVisit, type HistoryTrackResponse } from './box-history-api'
+import type { BoxHistoryTimeRange, BoxHistoryMetric, BoxHistoryDays, BoxHistoryView } from './box-history-metrics'
 import WeatherCard from './components/WeatherCard.vue'
 
 // 图表与弹窗只在打开时下载，避免 ECharts 进入地图首屏依赖。
@@ -537,9 +538,6 @@ interface TransportTask extends Record<string, unknown> {
   startTime?: string
   taskTime?: string
 }
-interface HistoryTrackPoint { time: string, longitude: number, latitude: number, pointId?: number, pointName?: string }
-interface HistoryPointVisit { pointId: number, pointName: string, townshipName: string, villageName: string, arrivalTime: string, departureTime: string, stayMinutes: number, snapshotCount: number }
-interface HistoryTrackResponse { from?: string, to?: string, track: HistoryTrackPoint[], pointVisits: HistoryPointVisit[], summary: { snapshotCount: number, uniquePointCount: number, visitCount: number } }
 interface CurrentResidence { boxId: number, pointId: number, pointName: string, townshipName: string, villageName: string, arrivalTime: string, lastSeenTime: string }
 interface CurrentOverflow { boxId: number, overflowing: boolean, overflowStartedAt: string | null, lastSeenTime: string }
 interface AiRequestContext extends AiQueryContext {}
@@ -1338,17 +1336,12 @@ async function loadHistoryTrack() {
   historyAbort?.abort()
   const abort = new AbortController()
   historyAbort = abort
-  const timeout = window.setTimeout(() => abort.abort(), 25000)
   destroyHistoryMap()
   historyLoading.value = true
   historyError.value = ''
   historyData.value = undefined
   try {
-    const query = new URLSearchParams({ ...historyTimeRange(historyRange.value, historyCustomRange.value) })
-    const response = await fetch(`${COLLECTOR_API_BASE_URL}/api/collector/boxes/${box.id}/history-track?${query}`, { signal: abort.signal })
-    if (!response.ok) throw new Error(`请求失败（${response.status}）`)
-    const result = await response.json() as HistoryTrackResponse
-    if (!Array.isArray(result.track) || !Array.isArray(result.pointVisits) || !result.summary) throw new Error('历史数据格式不正确')
+    const result = await loadOfficialBoxTrack(box.id, historyRange.value, historyCustomRange.value, abort.signal)
     if (version !== historyRequestVersion || !historyVisible.value) return
     historyData.value = result
     historyLoading.value = false
@@ -1359,7 +1352,6 @@ async function loadHistoryTrack() {
     historyData.value = undefined
     historyError.value = abort.signal.aborted ? '请求超时，请重试' : error instanceof Error ? error.message : '网络异常，请重试'
   } finally {
-    window.clearTimeout(timeout)
     if (version === historyRequestVersion) historyLoading.value = false
   }
 }
@@ -1388,18 +1380,15 @@ async function renderHistoryTrack() {
     startMarker.setMap(historyMap); endMarker.setMap(historyMap); historyOverlays.push(startMarker, endMarker)
   }
   historyData.value.pointVisits.forEach((visit, index) => {
-    const point = points.find((item) => item.pointId === visit.pointId && item.time >= visit.arrivalTime && item.time <= visit.departureTime)
-    if (!point) return
-    const position = toTrackGcj(point); const marker = new historyAmap.Marker({ position: [position.lng, position.lat], content: historyContent(String(index + 1), 'visit'), offset: new historyAmap.Pixel(-14, -28), zIndex: 35 })
+    const position = toTrackGcj(visit.position); const marker = new historyAmap.Marker({ position: [position.lng, position.lat], content: historyContent(String(index + 1), 'visit'), offset: new historyAmap.Pixel(-14, -28), zIndex: 35 })
     marker.setMap(historyMap); marker.on('click', () => focusHistoryVisit(visit)); historyOverlays.push(marker)
   })
   const markerOverlays = historyOverlays.filter((overlay): overlay is AMapMarker => 'on' in overlay)
   if (markerOverlays.length) historyMap.setFitView(markerOverlays, true, [60, 60, 60, 60])
 }
 function focusHistoryVisit(visit: HistoryPointVisit) {
-  const point = historyData.value?.track.find((item) => item.pointId === visit.pointId && item.time >= visit.arrivalTime && item.time <= visit.departureTime)
-  if (!point || !historyMap) return
-  const position = toTrackGcj(point)
+  if (!historyMap) return
+  const position = toTrackGcj(visit.position)
   historyMap.setZoomAndCenter(17, [position.lng, position.lat])
 }
 function escapeHtml(value: string | number) {

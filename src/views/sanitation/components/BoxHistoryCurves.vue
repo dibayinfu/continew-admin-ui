@@ -14,13 +14,12 @@
       <p v-else-if="validSamples.length" class="metric-note">悬停查看时间与{{ label }}，拖动底部滑块缩放。</p>
       <p v-if="validSamples.length" class="metric-note">缺测和超过 1 小时的采集间隔以虚线连接两端有效值，虚线仅作连接参考，不代表实际采集值。<template v-if="metric === 'fillLevel'">收集点未匹配时明确标注，不推断空白时段。</template></p>
       <p v-if="validSamples.length === 1" class="metric-note">仅一个有效采集点，暂不能判断变化趋势。</p>
-      <p v-if="history?.truncated" class="metric-note">数据较多，仅展示最近 6000 个采集点。</p>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { LineChart, CustomChart } from 'echarts/charts'
@@ -28,7 +27,8 @@ import { GridComponent, TooltipComponent, DataZoomComponent } from 'echarts/comp
 import { CanvasRenderer } from 'echarts/renderers'
 import { useAppStore } from '@/stores'
 import { beijingDateTime, parseBeijingDateTime } from '@/utils/beijing-time'
-import { historyQueryParams, historyRequestError, type BoxHistoryTimeRange, buildMetricGapData, buildPointSegments, HISTORY_GAP_MS, METRIC_LABELS, normalizeHistorySamples, sampleMetricValue, type BoxHistoryMetric, type BoxHistoryView, type BoxHistoryDays, type BoxMetricHistory } from '../box-history-metrics'
+import { loadOfficialBoxMetric } from '../box-history-api'
+import { type BoxHistoryTimeRange, buildMetricGapData, buildPointSegments, HISTORY_GAP_MS, METRIC_LABELS, normalizeHistorySamples, sampleMetricValue, type BoxHistoryMetric, type BoxHistoryView, type BoxHistoryDays, type BoxMetricHistory } from '../box-history-metrics'
 
 import BoxHistoryToolbar from './BoxHistoryToolbar.vue'
 
@@ -50,29 +50,23 @@ const loading = ref(false)
 const error = ref('')
 let requestVersion = 0
 let controller: AbortController | undefined
-const BASE_URL = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')
 async function loadHistory() {
   const version = ++requestVersion
   controller?.abort()
   const abort = new AbortController()
   controller = abort
-  const timeout = window.setTimeout(() => abort.abort(), 25000)
   loading.value = true; error.value = ''; history.value = undefined
   try {
-    const query = historyQueryParams(rangeDays.value, customRange.value)
-    const response = await fetch(`${BASE_URL}/api/collector/boxes/${props.boxId}/history-metrics?${query}`, { signal: abort.signal })
-    if (!response.ok) throw await historyRequestError(response)
-    const result = await response.json() as BoxMetricHistory
-    if (!Array.isArray(result.samples) || result.boxId !== props.boxId) throw new Error('历史数据格式不正确')
+    const result = await loadOfficialBoxMetric(props.boxId, metric.value, rangeDays.value, customRange.value, abort.signal)
     if (version === requestVersion) history.value = result
   } catch (failure) {
     if (version === requestVersion) error.value = abort.signal.aborted ? '请求超时，请重试' : failure instanceof Error ? failure.message : '网络异常，请重试'
   } finally {
-    window.clearTimeout(timeout)
     if (version === requestVersion) loading.value = false
   }
 }
 onMounted(loadHistory)
+watch(metric, loadHistory)
 onBeforeUnmount(() => { requestVersion++; controller?.abort() })
 const samples = computed(() => normalizeHistorySamples(history.value?.samples || []))
 const validSamples = computed(() => samples.value.filter(sample => sampleMetricValue(sample, metric.value) != null))

@@ -33,20 +33,38 @@ for (const days of [1, 2, 3, 7]) {
   assert.equal(context.validateHistoryTimeRange(range, now), '')
 }
 
-// 快捷请求不携带电脑时间；时钟快一天或慢一天均不影响参数。
+const historyRequests = []
+context.collectorDaasFetch = async (path) => {
+  historyRequests.push(new URL(path, 'https://prototype.test').searchParams)
+  return { json: async () => ({
+    startTime: '2026-11-01 10:30:45',
+    endTime: '2026-11-04 10:30:45',
+    garbagePercentages: [
+      { time: '2026-11-02 09:11:00', value: 3 },
+      { time: '2026-11-02 09:12:00', value: 0, pointName: '测试收集点' },
+    ],
+    historicalTrajectoryList: [{ startTime: '2026-11-02 09:13:00', lng: 114, lat: 36 }],
+    afterPoints: [{ startTime: '2026-11-02 09:11:00', endTime: '2026-11-02 09:15:00', pointName: '测试收集点', pointLng: 114, pointLat: 36 }],
+  }) }
+}
+vm.runInContext(transpile(read('../src/views/sanitation/box-history-api.ts')), context)
 for (const offset of [-86400000, 0, 86400000]) {
   context.Date = class extends Date { static now() { return now + offset } }
   for (const days of [1, 2, 3, 7]) {
-    assert.equal(context.historyQueryParams(days).toString(), `days=${days}`)
+    await context.loadOfficialBoxMetric(362, 'fillLevel', days)
+    assert.equal(historyRequests.at(-1).toString(), 'boxId=362&days=' + days + '&view=fillLevel')
   }
 }
 context.Date = class extends Date { static now() { return now } }
-assert.equal(context.historyQueryParams(2, valid).get('from'), valid.from)
-assert.equal(context.historyQueryParams(2, valid).get('to'), valid.to)
-assert.equal(context.historyQueryParams(2, valid).has('days'), false)
-assert.match((await context.historyRequestError({ status: 400, json: async () => ({ message: '结束时间不能晚于当前时间' }) })).message, /结束时间不能晚于当前时间（400）/)
-assert.match((await context.historyRequestError({ status: 400, json: async () => ({ detail: '时间范围无效' }) })).message, /时间范围无效/)
-assert.equal((await context.historyRequestError({ status: 502, json: async () => { throw new Error('HTML') } })).message, '请求失败（502）')
+const metric = await context.loadOfficialBoxMetric(362, 'fillLevel', 2, valid)
+assert.equal(historyRequests.at(-1).get('days'), '3')
+assert.equal(metric.samples.length, 1)
+assert.equal(metric.samples[0].fillLevel, 0)
+assert.equal(metric.samples[0].pointName, '测试收集点')
+const track = await context.loadOfficialBoxTrack(362, 2, valid)
+assert.equal(track.track.length, 1)
+assert.equal(track.pointVisits[0].arrivalTime, valid.from)
+assert.equal(track.pointVisits[0].stayMinutes, 3)
 
 // 工具栏仅在合法时间提交后请求查询；回到相同快捷天数也必须清除自定义条件。
 const events = [], warnings = []

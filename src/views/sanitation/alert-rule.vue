@@ -40,7 +40,7 @@
         :data="filteredRows"
         :columns="columns"
         :pagination="{ pageSize: 20, showTotal: true, showJumper: true }"
-        :scroll="{ x: 1600 }"
+        :scroll="{ x: 1720 }"
         stripe
       >
         <template #cell="{ column, record }">
@@ -121,6 +121,21 @@
               <span class="form-hint" style="margin-left: 8px;">{{ thresholdUnitLabel }}</span>
             </a-form-item>
           </a-col>
+          <a-col :span="12">
+            <a-form-item field="durationMinutes" label="持续时长" :rules="[{ required: true, message: '请输入持续时长' }]">
+              <a-input-number
+                v-model="formData.durationMinutes"
+                :min="0"
+                :precision="0"
+                placeholder="请输入持续时长"
+                style="width: 160px;"
+              />
+              <span class="form-hint" style="margin-left: 8px;">分钟</span>
+              <a-tooltip content="连续满足阈值条件达到此时长后触发告警，0 分钟表示立即触发。与箱体地图的状态设置相互独立。">
+                <icon-question-circle class="form-hint" style="margin-left: 6px; cursor: help;" />
+              </a-tooltip>
+            </a-form-item>
+          </a-col>
           <!-- 通知方式 -->
           <a-col :span="24">
             <a-form-item field="notifyMethods" label="通知方式" :rules="[{ required: true, message: '请至少选择一种通知方式' }]">
@@ -198,17 +213,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import ModuleHeader from './components/ModuleHeader.vue'
 import PrdPanel from './components/PrdPanel.vue'
-import type { PrototypePageConfig } from './data/pageConfigs'
 import { pageConfigs, platformAccounts } from './data/pageConfigs'
 
 const props = defineProps<{
   pageKey: string
 }>()
 
-const config = pageConfigs[props.pageKey] || pageConfigs.townArchive
+const config = reactive(pageConfigs[props.pageKey] || pageConfigs.townArchive)
 
 const keyword = ref('')
 const modalVisible = ref(false)
@@ -313,6 +327,9 @@ const columns = computed(() => [
       return cfg.desc.replace('{value}', String(val)).replace('{unit}', cfg.unit)
     },
   },
+  { title: '持续时长', dataIndex: 'durationMinutes', width: 120,
+    render: ({ record }: any) => record.durationMinutes ? `${record.durationMinutes} 分钟` : '0 分钟（立即）',
+  },
   { title: '通知方式', dataIndex: 'notifyMethods', width: 260 },
   { title: '通知内容', dataIndex: 'notifyContent', width: 280, ellipsis: true, tooltip: true },
   { title: '通知范围', dataIndex: 'notifyScopeLabel', width: 160, ellipsis: true, tooltip: true },
@@ -342,6 +359,7 @@ function handleAdd() {
   formData.value = {
     status: '启用',
     thresholdValue: undefined,
+    durationMinutes: 0,
     thresholdUnit: '',
     notifyMethods: ['PC'],
     notifyScope: '所有人',
@@ -360,6 +378,7 @@ function handleEdit(record: Record<string, any>) {
     alarmType: record.alarmType,
     level: record.level,
     thresholdValue: record.thresholdValue,
+    durationMinutes: record.durationMinutes ?? 0,
     thresholdUnit: record.thresholdUnit || '',
     thresholdDesc: record.thresholdDesc,
     status: record.status,
@@ -408,6 +427,7 @@ function handleModalOk() {
         alarmType: formData.value.alarmType,
         level: formData.value.level,
         thresholdValue: formData.value.thresholdValue,
+        durationMinutes: formData.value.durationMinutes ?? 0,
         thresholdUnit: formData.value.thresholdUnit,
         thresholdDesc: computedDesc,
         status: formData.value.status,
@@ -428,6 +448,7 @@ function handleModalOk() {
       alarmType: formData.value.alarmType,
       level: formData.value.level,
       thresholdValue: formData.value.thresholdValue,
+      durationMinutes: formData.value.durationMinutes ?? 0,
       thresholdUnit: formData.value.thresholdUnit,
       thresholdDesc: computedDesc,
       status: formData.value.status,

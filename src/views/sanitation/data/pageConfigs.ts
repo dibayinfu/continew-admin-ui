@@ -138,7 +138,7 @@ const alarmRows = alarms.map((item) => ({
 }))
 
 const alertRuleRows: Record<string, any>[] = [
-  { id: 'AR001', alarmType: '小勾臂箱满溢', level: '一般', thresholdValue: 90, thresholdUnit: '%', thresholdDesc: '垃圾占比 > 90%', notifyMethods: ['PC', 'APP'], notifyScope: '所有人', notifyUsers: [], notifyContent: '{boxName} 当前垃圾占比超过 {fillRate}%，位于{address}，请及时安排清运。', notifyScopeLabel: '所有人', morningSend: false, morningTime: '08:00', morningSendLabel: '实时发送', status: '启用' },
+  { id: 'AR001', alarmType: '小勾臂箱满溢', level: '一般', thresholdValue: 85, durationMinutes: 10, thresholdUnit: '%', thresholdDesc: '垃圾占比 > 85%', notifyMethods: ['PC', 'APP'], notifyScope: '所有人', notifyUsers: [], notifyContent: '{boxName} 当前垃圾占比超过 {fillRate}%，位于{address}，请及时安排清运。', notifyScopeLabel: '所有人', morningSend: false, morningTime: '08:00', morningSendLabel: '实时发送', status: '启用' },
   { id: 'AR002', alarmType: '小勾臂箱低电量', level: '一般', thresholdValue: 10, thresholdUnit: '%', thresholdDesc: '电量 < 10%', notifyMethods: ['PC'], notifyScope: '所有人', notifyUsers: [], notifyContent: '{boxName} 当前电量低于 {battery}%，位于{address}，请检查太阳能板或更换电池。', notifyScopeLabel: '所有人', morningSend: true, morningTime: '08:00', morningSendLabel: '次日 08:00 发送', status: '启用' },
   { id: 'AR003', alarmType: '小勾臂箱高温', level: '一般', thresholdValue: 60, thresholdUnit: '°C', thresholdDesc: '温度 > 60°C', notifyMethods: ['PC', 'APP', '短信'], notifyScope: '指定用户', notifyUsers: ['张师傅', '李师傅'], notifyContent: '{boxName}当前温度超过{temperature}°C，存在安全隐患，请立即处理。', notifyScopeLabel: '指定 2 人', morningSend: false, morningTime: '08:00', morningSendLabel: '实时发送', status: '启用' },
   { id: 'AR004', alarmType: '小勾臂箱离线', level: '一般', thresholdValue: 60, thresholdUnit: '分钟', thresholdDesc: '无心跳 > 60 分钟', notifyMethods: ['PC'], notifyScope: '所有人', notifyUsers: [], notifyContent: '{boxName} 已离线超过 {time}小时，位于{address}，请检查设备状态。', notifyScopeLabel: '所有人', morningSend: true, morningTime: '07:30', morningSendLabel: '次日 07:30 发送', status: '启用' },
@@ -1232,7 +1232,7 @@ export const pageConfigs: Record<string, PrototypePageConfig> = {
   overflowRule: makeConfig({
     key: 'overflowRule',
     title: '监控告警规则',
-    subtitle: '配置各类型告警的触发阈值、等级、通知方式和范围，支持定时发送。',
+    subtitle: '配置告警阈值、持续时长、等级和通知方式。告警规则与箱体地图的状态设置相互独立。',
     phase: 'V1.0',
     priority: 'P0',
     module: '箱体监管',
@@ -1246,7 +1246,7 @@ export const pageConfigs: Record<string, PrototypePageConfig> = {
       {
         title: '🎯 功能要点（开发 / 测试关注）',
         items: [
-          { label: '列表查询', value: '展示所有告警规则，含告警类型、等级、阈值、通知方式、通知内容、通知范围、定时发送、状态' },
+          { label: '列表查询', value: '展示所有告警规则，含告警类型、等级、阈值、持续时长、通知方式、通知内容、通知范围、定时发送、状态' },
           { label: '搜索', value: '按告警类型模糊匹配' },
           { label: '新增 / 编辑', value: '选择告警类型后自动填充阈值（可编辑具体数值），可选等级（一般/严重）、通知方式（多选）、通知内容（可自定义消息模板）、通知范围（所有人/指定用户）、早上定时发送（开关+时间）' },
           { label: '删除', value: 'Popconfirm 二次确认，生产中建议改为软删除' },
@@ -1255,7 +1255,8 @@ export const pageConfigs: Record<string, PrototypePageConfig> = {
       {
         title: '🔑 规则定义',
         items: [
-          { label: '小勾臂箱满溢', value: '垃圾占比 > 阈值时触发，阈值默认 90%（可配置）' },
+          { label: '持续时长', value: '连续满足阈值条件达到指定分钟数后触发，中断后重新计时。0 分钟表示立即触发。' },
+          { label: '小勾臂箱满溢', value: '例如垃圾占比 > 85% 持续 10 分钟后触发，独立于箱体地图的满溢设置。' },
           { label: '小勾臂箱低电量', value: '电量 < 阈值时触发，阈值默认 10%（可配置）' },
           { label: '小勾臂箱高温', value: '温度 > 阈值触发告警（可配置，默认 60°C）；等级严重时阈值另设' },
           { label: '小勾臂箱离线', value: '连续无心跳 > 阈值分钟触发，阈值默认 60 分钟（可配置）' },

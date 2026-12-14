@@ -169,6 +169,18 @@ export const systemRoutes: RouteRecordRaw[] = [
         ],
       },
 
+      {
+        path: '/sanitation/charging',
+        name: 'SanitationCharging',
+        redirect: '/sanitation/charging/monitor',
+        meta: { title: '充电管理', icon: 'thunderbolt', hidden: false, alwaysShow: true },
+        children: [
+          { path: '/sanitation/charging/monitor', name: 'ChargingMonitor', component: () => import('@/views/sanitation/charging/Monitor.vue'), meta: { title: '充电监控', icon: 'dashboard' } },
+          { path: '/sanitation/charging/orders', name: 'ChargingOrders', component: () => import('@/views/sanitation/charging/Orders.vue'), meta: { title: '充电记录', icon: 'file' } },
+          { path: '/sanitation/charging/stats', name: 'ChargingStats', component: () => import('@/views/sanitation/charging/Stats.vue'), meta: { title: '充电统计', icon: 'bar-chart' } },
+        ],
+      },
+
       // ===== 箱体垃圾监控（子菜单） =====
       {
         path: '/sanitation/box-supervision',

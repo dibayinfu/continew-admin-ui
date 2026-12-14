@@ -294,9 +294,7 @@
             <span>垃圾占比</span>
             <strong>{{ formatFillLevel(selectedBox) }}%</strong>
             <div class="fill-track"><i :style="{ width: `${fillLevelPercent(selectedBox)}%` }"></i></div>
-            <div v-if="selectedBox.overflowStatus === 1 && currentOverflow" class="overflow-duration-summary"><span>满溢时长</span><b>{{ currentOverflowDuration }}</b></div>
-            <div v-else-if="selectedBox.overflowStatus === 1 && overflowLoading" class="overflow-duration-summary"><span>满溢时长</span><b>加载中…</b></div>
-            <div v-else-if="selectedBox.overflowStatus === 1 && overflowError" class="overflow-duration-summary"><span>满溢时长</span><b>暂未获取，请重新点击箱体重试</b></div>
+            <div v-if="selectedBox.mapStatus === 'FULL'" class="overflow-duration-summary"><span>满溢时长</span><b>{{ currentOverflowDuration }}</b></div>
           </div>
           <div class="location-summary">
             <span class="section-label">乡镇村庄</span>
@@ -503,6 +501,8 @@ interface Box {
   containerName: string
   onlineStatus: number
   overflowStatus: number
+  mapStatus?: 'NORMAL' | 'NEAR' | 'FULL'
+  fullSince?: number | null
   matchObject: string
   fillLevel: number
   capacity: number
@@ -539,7 +539,6 @@ interface TransportTask extends Record<string, unknown> {
   taskTime?: string
 }
 interface CurrentResidence { boxId: number, pointId: number, pointName: string, townshipName: string, villageName: string, arrivalTime: string, lastSeenTime: string }
-interface CurrentOverflow { boxId: number, overflowing: boolean, overflowStartedAt: string | null, lastSeenTime: string }
 interface AiRequestContext extends AiQueryContext {}
 type VehicleType = '小勾臂车' | '大勾臂车' | '小三轮'
 interface VehicleRuntime {
@@ -777,11 +776,8 @@ const vehicles = ref<VehicleRuntime[]>([])
 const vehicleTypeById = ref<Map<number, VehicleType>>(new Map())
 const enabledVehicleTypes = ref<VehicleType[]>([])
 const currentResidence = ref<CurrentResidence>()
-const currentOverflow = ref<CurrentOverflow>()
 const residenceLoading = ref(false)
 const residenceError = ref(false)
-const overflowLoading = ref(false)
-const overflowError = ref(false)
 const residenceNow = ref(Date.now())
 const residenceCache = new Map<string, CurrentResidence>()
 let residenceRequestVersion = 0
@@ -947,7 +943,7 @@ function selectTownship(val: string) {
 function aiContext(singleBox = false): AiRequestContext {
   const snapshots = (singleBox ? [] : visibleBoxes.value).map((box) => {
     const area = boxAreas.get(box.id)
-    return { id: box.id, containerNo: box.containerNo, containerName: box.containerName, fillLevel: box.fillLevel, overflowStatus: box.overflowStatus, onlineStatus: box.onlineStatus, township: area?.township || '', village: area?.village || '', reportTime: box.reportTime }
+    return { id: box.id, containerNo: box.containerNo, containerName: box.containerName, fillLevel: box.fillLevel, overflowStatus: box.mapStatus === 'FULL' ? 1 : 0, onlineStatus: box.onlineStatus, township: area?.township || '', village: area?.village || '', reportTime: box.reportTime }
   })
   return {
     selectedBoxNo: selectedBox.value?.containerNo,
@@ -1144,7 +1140,7 @@ const visibleBoxes = computed(() => {
   const hidden = getHiddenBoxIds()
   return boxes.value.filter((box) => Number.isFinite(box.longitude) && Number.isFinite(box.latitude)
     && !hidden.has(box.id)
-    && (!overflowOnly.value || box.overflowStatus === 1)
+    && (!overflowOnly.value || box.mapStatus === 'FULL')
     && (!highTemperatureOnly.value || isHighTemperature(box))
     && (!offlineOnly.value || box.onlineStatus === 1)
     && (!lowBatteryOnly.value || isLowBattery(box))
@@ -1166,9 +1162,8 @@ const visibleVehicles = computed(() => vehicles.value.filter((vehicle) => {
   return Boolean(type && enabledVehicleTypes.value.includes(type)
     && Number.isFinite(Number(vehicle.longitude)) && Number.isFinite(Number(vehicle.latitude)))
 }))
-// 汇总卡片与地图保持同一筛选范围；橙色箱体沿用既有判定：非满溢且垃圾占比 >= 70%。
-const overflowCount = computed(() => visibleBoxes.value.filter((box) => box.overflowStatus === 1).length)
-const nearOverflowCount = computed(() => visibleBoxes.value.filter((box) => box.overflowStatus !== 1 && box.fillLevel >= 70).length)
+const overflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'FULL').length)
+const nearOverflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'NEAR').length)
 const matchedBoxes = computed<Set<Box> | null>(() => {
   const query = keyword.value.trim().toLowerCase()
   if (!query) return null
@@ -1213,9 +1208,8 @@ const currentResidenceDuration = computed(() => {
   return formatStayDuration(Math.floor((residenceNow.value - arrival) / 60_000))
 })
 const currentOverflowDuration = computed(() => {
-  if (!currentOverflow.value?.overflowing) return '0分钟'
-  if (!currentOverflow.value.overflowStartedAt) return '开始时间未知'
-  const startedAt = parseBeijingDateTime(currentOverflow.value.overflowStartedAt).getTime()
+  const startedAt = selectedBox.value?.fullSince
+  if (startedAt == null) return '开始时间未知'
   return formatStayDuration(Math.max(0, Math.floor((residenceNow.value - startedAt) / 60_000)))
 })
 const selectedTransportTask = computed(() => selectedBox.value ? transportTasksByBoxNo.value.get(normalizeBoxNo(selectedBox.value.containerNo)) : undefined)
@@ -1238,8 +1232,8 @@ function toGcj(lng: number, lat: number): GcjPoint {
   return { lng: lng + dLng * 180 / (a / sqrtMagic * Math.cos(radLat) * pi), lat: lat + dLat * 180 / (a * (1 - ee) / (magic * sqrtMagic) * pi) }
 }
 
-function markerTone(box: Box) { return box.overflowStatus === 1 ? 'overflow' : box.fillLevel >= 70 ? 'warning' : '' }
-function isNewBox(box: Box) { return box.overflowStatus !== 1 && newBoxIds.value.has(box.id) }
+function markerTone(box: Box) { return box.mapStatus === 'FULL' ? 'overflow' : box.mapStatus === 'NEAR' ? 'warning' : '' }
+function isNewBox(box: Box) { return box.mapStatus !== 'FULL' && newBoxIds.value.has(box.id) }
 function markerClass(box: Box) {
   const classes = ['box-map-marker', markerTone(box)]
   if (isNewBox(box)) classes.push('new')
@@ -1397,7 +1391,7 @@ function escapeHtml(value: string | number) {
 
 const BOX_LABEL_ZOOM = 11
 type MassBoxPoint = { lnglat: [number, number], style: number, box: Box }
-function massPointStyle(box: Box) { return box.overflowStatus === 1 ? 2 : box.fillLevel >= 70 ? 1 : 0 }
+function massPointStyle(box: Box) { return box.mapStatus === 'FULL' ? 2 : box.mapStatus === 'NEAR' ? 1 : 0 }
 function makeMassPointIcon(color: string) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="${color}" stroke="#fff" stroke-width="2"/></svg>`
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`
@@ -1713,16 +1707,12 @@ function selectBox(box: Box) {
   const requestVersion = ++residenceRequestVersion
   selectedBox.value = box
   currentResidence.value = undefined
-  currentOverflow.value = undefined
   residenceLoading.value = false
   residenceError.value = false
-  overflowLoading.value = false
-  overflowError.value = false
   drawMarkers(false)
   const point = getGcjPoint(box)
   if (map) map.setZoomAndCenter(Math.max(map.getZoom(), 16), [point.lng, point.lat])
   void loadCurrentResidence(box, requestVersion)
-  if (box.overflowStatus === 1) void loadCurrentOverflow(box, requestVersion)
 }
 function hasMatchedArea(box: Box) {
   const area = boxAreas.get(box.id)
@@ -1748,19 +1738,6 @@ async function loadCurrentResidence(box: Box, requestVersion: number) {
     if (requestVersion === residenceRequestVersion) residenceLoading.value = false
   }
 }
-async function loadCurrentOverflow(box: Box, requestVersion: number) {
-  overflowLoading.value = true
-  overflowError.value = false
-  try {
-    const response = await collectorDaasFetch(`/api/collector/boxes/${box.id}/current-overflow-duration`, { timeoutMs: 10000, maxAttempts: 1 })
-    const overflow = await response.json() as CurrentOverflow
-    if (requestVersion === residenceRequestVersion && selectedBox.value?.id === box.id) currentOverflow.value = overflow
-  } catch {
-    if (requestVersion === residenceRequestVersion) overflowError.value = true
-  } finally {
-    if (requestVersion === residenceRequestVersion) overflowLoading.value = false
-  }
-}
 /** 箱体列表刷新会产生新对象；按稳定的箱体 ID 延续详情选中态，避免异步刷新造成卡片闪退。 */
 function syncSelectedBox(nextBoxes: Box[]) {
   const selected = selectedBox.value
@@ -1768,7 +1745,6 @@ function syncSelectedBox(nextBoxes: Box[]) {
   const replacement = nextBoxes.find((box) => box.id === selected.id)
   selectedBox.value = replacement
   if (!replacement || !hasMatchedArea(replacement)) currentResidence.value = undefined
-  if (!replacement) currentOverflow.value = undefined
   if (!replacement && historyVisible.value) closeHistoryTrack()
 }
 async function onLocateSelect(value: string) {
@@ -1813,7 +1789,7 @@ async function focusMatchedTarget(event?: KeyboardEvent) {
       villageFilter.value = ''
       changed.push('村庄')
     }
-    if (overflowOnly.value && targetBox.overflowStatus !== 1) {
+    if (overflowOnly.value && targetBox.mapStatus !== 'FULL') {
       overflowOnly.value = false
       changed.push('满溢')
     }
@@ -1855,8 +1831,8 @@ async function focusMatchedTarget(event?: KeyboardEvent) {
   openVehicleInfo(targetVehicle)
   drawVehicleMarkers()
 }
-function statusText(box: Box) { return box.overflowStatus === 1 ? '满溢' : box.fillLevel >= 70 ? '接近满溢' : '正常' }
-function statusColor(box: Box) { return box.overflowStatus === 1 ? 'red' : box.fillLevel >= 70 ? 'orange' : 'green' }
+function statusText(box: Box) { return box.mapStatus === 'FULL' ? '满溢' : box.mapStatus === 'NEAR' ? '接近满溢' : '正常' }
+function statusColor(box: Box) { return box.mapStatus === 'FULL' ? 'red' : box.mapStatus === 'NEAR' ? 'orange' : 'green' }
 function fillLevelPercent(box: Box) { return Math.min(100, Math.max(0, box.fillLevel)) }
 function formatFillLevel(box: Box) { return Math.round(box.fillLevel) }
 function locationUrl() {
@@ -1902,6 +1878,7 @@ async function loadFromCloud(silent = false) {
     // 先分配箱体归属，再赋值 boxes（避免渲染时 boxAreas 为空导致筛选选项缓存为空）
     assignBoxAreas(boxList, points.value)
     residenceCache.clear()
+    residenceNow.value = Date.now()
     boxes.value = boxList
     gcjPoints = new WeakMap<Box, GcjPoint>()
     syncSelectedBox(boxList)
@@ -2031,7 +2008,7 @@ onMounted(async () => {
   const cachedBoxes = getCachedBoxes<Box>()
   const cachedPoints = getCachedPoints<CollectionPoint>()
   if (cachedBoxes.length || cachedPoints.length) {
-    if (cachedBoxes.length) boxes.value = cachedBoxes
+    if (cachedBoxes.length && cachedBoxes.every(box => box.mapStatus)) boxes.value = cachedBoxes
     if (cachedPoints.length) { points.value = cachedPoints; assignBoxAreas(boxes.value, points.value) }
   }
   // 其它页面更新数据时，本页同步刷新
@@ -2039,6 +2016,11 @@ onMounted(async () => {
     // 写入共享缓存时也会收到自身广播；同一批数据交给 boxes watcher 统一重绘。
     if (list === toRaw(boxes.value)) return
     if (Array.isArray(list) && list.length) {
+      // 其他页面共享的是设备原始数据，缺少地图确认状态时重新请求。
+      if (!(list as Box[]).every(box => box.mapStatus)) {
+        void loadFromCloud(true)
+        return
+      }
       boxes.value = list as Box[]
       gcjPoints = new WeakMap<Box, GcjPoint>()
       if (points.value.length) assignBoxAreas(boxes.value, points.value)
@@ -2125,7 +2107,7 @@ onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints
 .map-error { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: rgb(var(--danger-6)); background: var(--color-bg-1); }
 .detail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }.box-no, .section-label { color: var(--color-text-3); font-size: 12px; }.box-detail-actions { display: flex; gap: 4px; margin-left: auto; }.create-task-action { min-width: 30px; box-shadow: 0 2px 6px rgba(255, 125, 0, .28); } .create-task-action :deep(svg) { font-size: 18px; } .report-time { flex-basis: 100%; overflow: hidden; color: var(--color-text-3); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .detail-card :deep(.arco-card-header) { align-items: center; }.detail-close-btn { color: var(--color-text-3); }.detail-close-btn:hover { color: var(--color-text-1); }
-.fill-summary { padding: 12px; border-radius: 6px; background: var(--color-fill-2); }.fill-summary > span { color: var(--color-text-2); font-size: 13px; }.fill-summary strong { display: block; margin: 2px 0 9px; color: rgb(var(--primary-6)); font-size: 28px; line-height: 34px; }.fill-summary.warning strong { color: rgb(var(--warning-6)); }.fill-summary.overflow strong { color: rgb(var(--danger-6)); }.fill-track { height: 6px; overflow: hidden; border-radius: 3px; background: var(--color-border-2); }.fill-track i { display: block; height: 100%; border-radius: inherit; background: #165dff; }.fill-summary.warning .fill-track i { background: #ff7d00; }.fill-summary.overflow .fill-track i { background: #f53f3f; }.overflow-duration-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid rgb(245 63 63 / 20%); }.overflow-duration-summary span { color: var(--color-text-2); font-size: 13px; }.overflow-duration-summary b { color: rgb(var(--danger-6)); font-size: 13px; line-height: 20px; }
+.fill-summary { padding: 12px; border-radius: 6px; background: var(--color-fill-2); }.fill-summary > span { color: var(--color-text-2); font-size: 13px; }.fill-summary strong { display: block; margin: 2px 0 9px; color: rgb(var(--success-6)); font-size: 28px; line-height: 34px; }.fill-summary.warning strong { color: rgb(var(--warning-6)); }.fill-summary.overflow strong { color: rgb(var(--danger-6)); }.fill-track { height: 6px; overflow: hidden; border-radius: 3px; background: var(--color-border-2); }.fill-track i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--success-6)); }.fill-summary.warning .fill-track i { background: #ff7d00; }.fill-summary.overflow .fill-track i { background: #f53f3f; }.overflow-duration-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid rgb(245 63 63 / 20%); }.overflow-duration-summary span { color: var(--color-text-2); font-size: 13px; }.overflow-duration-summary b { color: rgb(var(--danger-6)); font-size: 13px; line-height: 20px; }
 .location-summary { display: grid; gap: 5px; padding: 16px 0 12px; }.location-summary b { color: var(--color-text-1); font-size: 14px; }.matched-point { color: var(--color-text-2); font-size: 13px; }.vehicle-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 0 16px; }.vehicle-summary .section-label { flex-basis: 100%; }.transport-task-summary { margin-bottom: 16px; padding: 10px; border: 1px solid var(--color-primary-light-3); border-radius: 6px; background: var(--color-primary-light-1); }.transport-task-title { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: rgb(var(--primary-6)); font-size: 13px; font-weight: 600; }.transport-task-icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #165dff; color: #fff; font-size: 11px; }.transport-task-grid { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 6px 8px; font-size: 12px; }.transport-task-grid span { color: var(--color-text-3); }.transport-task-grid b { overflow: hidden; color: var(--color-text-2); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }.more-details { border-top: 1px solid var(--color-fill-2); }.more-details summary { padding: 12px 0; color: var(--color-text-2); font-size: 13px; cursor: pointer; }.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }.detail-grid-item { display: grid; gap: 3px; min-width: 0; }.detail-grid-item.full { grid-column: 1 / -1; }.detail-grid-item span { color: var(--color-text-3); font-size: 12px; white-space: nowrap; }.detail-grid-item b { overflow: hidden; color: var(--color-text-2); font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }.coordinate-block { display: grid; gap: 5px; margin: 12px 0; }.coordinate-block span { color: var(--color-text-3); font-size: 12px; }.coordinate-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.coordinate-title :deep(.arco-btn) { flex-shrink: 0; }.coordinate-block code { margin-bottom: 4px; padding: 6px; overflow-wrap: anywhere; border-radius: 3px; background: var(--color-fill-1); color: var(--color-text-2); font-size: 11px; }.matched-block { display: grid; gap: 6px; padding-top: 4px; }.matched-item { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--color-fill-2); }.matched-item b { color: var(--color-text-2); font-size: 13px; }.matched-item span { color: var(--color-text-3); font-size: 11px; }
 .modal-tip { margin-top: 0; color: var(--color-text-2); }.modal-tip code { padding: 1px 4px; background: var(--color-fill-2); }
 .residence-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 10px; border-radius: 4px; background: var(--color-primary-light-1); }.residence-summary span { color: var(--color-text-2); font-size: 12px; }.location-summary .residence-summary b { color: rgb(var(--primary-6)); font-size: 13px; }

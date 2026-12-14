@@ -39,13 +39,19 @@
             <a-radio value="driver">司机运单</a-radio>
           </a-radio-group>
         </div>
+        <div v-if="driverMode && ranking.length" class="rank-line driver-columns driver-labels">
+          <span>已完成</span><span>其中强制</span>
+        </div>
         <div class="rank-list">
           <a-empty v-if="!ranking.length" description="暂无排行数据" />
           <button v-for="(row, index) in ranking" :key="row.name" type="button" class="rank-line rank-item"
-            :class="{ active: isRankSelected(row.name) }" @click="selectRank(row.name)">
+            :class="{ 'driver-columns': driverMode, active: isRankSelected(row.name) }" @click="selectRank(row.name)">
             <b>{{ index + 1 }}</b>
             <span class="rank-name" :title="row.name">{{ row.name }}<i :style="{ width: (row.value / (ranking[0].value || 1)) * 100 + '%' }" /></span>
             <strong>{{ rankMetric === 'weightTon' ? formatWeight(row.value) + ' 吨' : row.value + ' 单' }}</strong>
+            <span v-if="driverMode" class="forced-count" :class="{ highlighted: row.forcedCount }">
+              {{ row.forcedCount == null ? '—' : row.forcedCount + ' 单' }}
+            </span>
           </button>
         </div>
         <button v-if="driverMode && unassigned" class="unassigned" @click="drill({ unassigned: true, dateBy: 'completed', status: '已完成' })">未分配司机 {{ unassigned }} 单，未计入排名 <icon-right /></button>
@@ -134,7 +140,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 
 use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
-interface DriverRow { driverName: string | null; taskCount: number }
+interface DriverRow { driverName: string | null; taskCount: number; forcedCount: number }
 interface MetricRow { day: string; taskCount: number; weightTon: number }
 interface TownshipRow { townshipName: string; taskCount: number; weightTon: number }
 interface TaskRow { taskId: string; taskNo: string | null; taskStatus: string | null; statusName: string | null; displayStatus: string; completedAt: string | null; forceCompleteTime: string | null; completionMethod: string; vehicleNo: string | null; driverName: string | null; townshipName: string | null; createdAt: string | null; boxNo: string | null; startPointName: string | null; destinationName: string | null; weightTon: number | null; rawPayload: string | object }
@@ -168,8 +174,8 @@ const cards = computed(() => {
 const ranking = computed(() => {
   const metric = rankMetric.value
   if (metric === 'driver') return overview.value.drivers.flatMap(row => row.driverName
-    ? [{ name: row.driverName, value: row.taskCount }] : [])
-  return overview.value.townships.map(row => ({ name: row.townshipName, value: Number(row[metric]) }))
+    ? [{ name: row.driverName, value: row.taskCount, forcedCount: row.forcedCount }] : [])
+  return overview.value.townships.map(row => ({ name: row.townshipName, value: Number(row[metric]), forcedCount: null }))
     .sort((a, b) => b.value - a.value)
 })
 const unassigned = computed(() => overview.value.drivers.find(row => !row.driverName)?.taskCount)
@@ -362,9 +368,16 @@ button { cursor: pointer; border: 0; color: inherit; font: inherit; background: 
 .panels :deep(.arco-empty) { margin: 65px auto; }
 .ranking { display: flex; flex-direction: column; }
 .rank-line { display: grid; align-items: center; grid-template-columns: 24px minmax(0, 1fr) 90px; gap: 10px; padding: 0 6px; text-align: right; }
-.rank-line > :first-child { text-align: center; }
-.rank-line > :nth-child(2) { text-align: left; }
+.rank-item > :first-child { text-align: center; }
+.rank-item > :nth-child(2) { text-align: left; }
 .rank-list { margin-top: 10px; height: 210px; overflow-y: auto; }
+.driver-columns { grid-template-columns: 24px minmax(0, 1fr) 58px 64px; gap: 6px; }
+.driver-labels { height: 20px; margin-top: 10px; font-size: 12px; color: var(--color-text-3); }
+.driver-labels span:first-child { grid-column: 3; }
+.driver-labels + .rank-list { height: 190px; margin-top: 0; }
+.rank-list .driver-columns { height: 38px; }
+.forced-count { color: var(--color-text-3); }
+.forced-count.highlighted { color: #e87515; font-weight: 600; }
 .rank-item { width: 100%; height: 42px; border-radius: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .rank-item:hover, .rank-item.active { background: var(--color-primary-light-1); color: rgb(var(--primary-6)); }
 .rank-item b { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 6px; color: var(--color-text-3); }

@@ -53,7 +53,15 @@ ${component && existsSync(override) ? `@import "${override}";` : ''}`
       // 某次预构建中断后，浏览器可能继续请求已被清理的 chunk-*.js，表现为部分
       // 懒加载菜单 URL 已变化但页面仍停留在旧页。开发启动时强制重建可避免该状态。
       force: command === 'serve',
-      include: ['vue-draggable-plus'],
+      // Arco 的样式入口由组件解析器按需注入。预构建首页和充电模块使用的样式，
+      // 避免首次切换路由时 Vite 重新优化依赖，在地址更新前整页刷新。
+      include: [
+        'vue-draggable-plus',
+        ...[
+          ...arcoCoreComponents, 'table', 'form', 'input-number', 'result', 'auto-complete',
+          'textarea', 'date-picker', 'radio', 'divider', 'progress', 'popconfirm', 'alert', 'link', 'pagination',
+        ].map(name => `@arco-design/web-vue/es/${name}/style/index.js`),
+      ],
     },
     server: {
       // 服务启动时是否自动打开浏览器

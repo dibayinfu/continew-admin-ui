@@ -3,14 +3,14 @@ import { onUnmounted, ref } from 'vue'
 import dayjs from 'dayjs'
 import { Message } from '@arco-design/web-vue'
 import { zipSync } from 'fflate'
+import { beijingDate } from '@/utils/beijing-time'
 import { access, configure, error, mode } from './api'
 import { accept, connect, snapshot } from './system'
 
 const emit = defineEmits(['reload'])
 const visible = ref(false)
 const choice = ref(mode.value)
-const today = dayjs().format('YYYY-MM-DD')
-const dates = ref([today, today])
+const dates = ref<string[]>([])
 const input = ref<HTMLInputElement>()
 const key = ref('')
 const message = ref('')
@@ -34,6 +34,8 @@ function close() {
 }
 onUnmounted(close)
 function open() {
+  const today = beijingDate()
+  dates.value = [dayjs(today).subtract(4, 'day').format('YYYY-MM-DD'), today]
   choice.value = mode.value
   visible.value = true
 }
@@ -57,7 +59,13 @@ async function submit() {
       const result = await connect(from, to, (text) => message.value = text, current.signal)
       if (current.signal.aborted) return
       accept(result)
-      Message.success(`已读取 ${result.guns.length} 把枪和 ${result.orders.length} 条订单`)
+      const total = new Set(result.guns.map(g => g.pile)).size
+      const named = new Set(result.guns.filter(g => g.pile_name?.trim() && g.pile_name.trim() !== g.pile).map(g => g.pile)).size
+      const summary = `已读取 ${result.guns.length} 把枪、${result.orders.length} 条订单，电桩名称 ${named}/${total}`
+      const cached = new Set(result.guns.filter(g => g.name_cached).map(g => g.pile)).size
+      if (cached) Message.warning(`${summary}，其中 ${cached} 台使用本机记录`)
+      else if (named < total) Message.warning(`${summary}，部分电桩未返回名称`)
+      else Message.success(summary)
     } else if (edit.value) {
       await configure(key.value.trim(), config.value, current.signal)
       Message.success('服务配置已更新，重启后恢复环境变量配置')
@@ -90,7 +98,7 @@ async function extension() {
   downloading.value = true
   try {
     const files: Record<string, Uint8Array> = {}
-    for (const name of ['manifest.json', 'client.js', 'worker.js', 'bridge.js', 'collect.js']) {
+    for (const name of ['manifest.json', 'pile-response.js', 'names.js', 'client.js', 'worker.js', 'bridge.js', 'collect.js']) {
       const res = await fetch(`${import.meta.env.BASE_URL}charging-bridge/${name}`, { cache: 'no-store' })
       if (!res.ok || res.headers.get('content-type')?.includes('text/html')) throw new Error('文件不可用')
       files[name] = new Uint8Array(await res.arrayBuffer())
@@ -134,6 +142,7 @@ async function extension() {
       <a-alert>登录云快充原站并确认读取。仅在本页内存中保留本次终端状态和所选结算日期的订单，重新同步将替换快照。</a-alert>
       <div>结算日期 <a-range-picker v-model="dates" :disabled="busy" :allow-clear="false" value-format="YYYY-MM-DD" /></div>
       <div>首次使用或更新请<a-link @click="extension">下载同步插件</a-link>并解压。在 Chrome 扩展程序中打开开发者模式，加载解压目录，更新后重新加载扩展并刷新本页。</div>
+      <small>插件 1.5 自动读取电桩信息列表和详情中的设备器具名称，无需手动操作电桩详情。</small>
       <small>支持 longan.mozi365.com 和本机 5173、5174、5050 端口。未安装扩展可直接导入已有快照。</small>
       <input ref="input" type="file" hidden accept=".json" @change="importFile">
       <a-space wrap>

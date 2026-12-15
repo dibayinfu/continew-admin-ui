@@ -7,6 +7,8 @@ export const mode = ref<'system' | 'api'>('system')
 export interface Gun {
   station_name: string
   pile: string
+  name_issue?: string
+  name_cached?: boolean
   pile_name: string
   gun: string
   gun_name: string
@@ -52,10 +54,6 @@ export const duration = (s: number) => `${Math.floor(s / 3600)}小时${Math.floo
 export const time = (s: string) => s ? dayjs(s).format('YYYY-MM-DD HH:mm:ss') : '—'
 export const decimal = (n: number | null, digits = 2) => n == null ? '—' : Number(n).toFixed(digits)
 export const month = () => [dayjs().startOf('month').format('YYYY-MM-DD'), dayjs().format('YYYY-MM-DD')]
-export function summary(t: Totals) {
-  return [['充电次数', `${t.orders} 次`], ['已识别车辆', `${t.vehicles} 辆`], ['累计电量', `${decimal(t.energy || 0, 4)} 度`], ['充电时长', duration(t.seconds || 0)], ['订单金额', `${decimal(t.amount || 0)} 元`]]
-}
-
 const base = `${(import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')}/api/charging/`
 export async function request<T>(path: string, params: Record<string, string> = {}, body?: FormData | string): Promise<T> {
   if (mode.value === 'system') return systemData(path, params) as T

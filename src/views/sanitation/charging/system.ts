@@ -45,7 +45,10 @@ export function connect(from: string, to: string, status: (msg: string) => void,
       }
       if (done || data?.id !== id) return
       if (data.error) return fail(data.error)
-      if (data.phase === 'connected' && !connected) {
+      if (data.phase === 'starting' && !connected) {
+        status('已检测到同步插件，正在启动…')
+        deadline(15000, '插件已加载，但后台未响应。请在 Chrome 扩展管理中重新加载插件，再刷新本页。')
+      } else if (data.phase === 'connected' && !connected) {
         connected = true
         status('扩展已连接，正在打开云快充…')
         deadline(25000, '云快充窗口未响应，请检查网络和扩展对 www.ykccn.com 的访问权限')
@@ -75,7 +78,7 @@ export function connect(from: string, to: string, status: (msg: string) => void,
     status('正在检测同步扩展…')
     document.addEventListener('longan-sync-response', receive)
     signal.addEventListener('abort', cancel)
-    deadline(5000, '未连接同步扩展。请安装或更新扩展，重新加载扩展后刷新犀重页面。')
+    deadline(5000, '未连接同步扩展。请在当前 Chrome 窗口的扩展菜单中点击「犀重 · 龙安充电数据同步」（1.5.1 起支持），再重试。若仍未连接，请检查插件对当前网站的访问权限并刷新本页。')
     dispatch('start')
   })
 }

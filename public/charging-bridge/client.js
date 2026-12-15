@@ -1,5 +1,8 @@
 // Use DOM events only within the initiating document. Cross-site routing is handled by Chrome.
 (() => {
+  // A toolbar click can run this file again in the same isolated world.
+  if (window.longanClientReady) return
+  window.longanClientReady = true
   let active
   function deliver(data) {
     document.dispatchEvent(new CustomEvent('longan-sync-response', { detail: JSON.stringify(data) }))
@@ -11,6 +14,7 @@
     respond(true)
   })
   document.addEventListener('longan-sync-request', async event => {
+    if (!chrome.runtime?.id) return
     let data
     try { data = JSON.parse(event.detail) } catch { return }
     const { id, action } = data || {}
@@ -21,6 +25,7 @@
     } else {
       if (active) return deliver({ id, error: '已有同步正在进行，请先取消或刷新犀重页面' })
       active = id
+      deliver({ id, phase: 'starting' })
     }
     try {
       const reply = await chrome.runtime.sendMessage({ action, id, from: data.from, to: data.to })

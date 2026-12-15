@@ -12,20 +12,30 @@ const ui = ts.transpileModule(source.slice(source.indexOf('export function conne
 }).outputText
 
 // Exercise the actual UI, extension client, worker and portal scripts with simulated Chrome APIs.
-function setup(installed = true, gunRows, cache = {}) {
+function setup(installed = true, gunRows, cache = {}, appUrl = 'http://localhost:5173/') {
   const document = new EventTarget()
   const controller = new AbortController()
   const storage = {}
   const status = []
   let timeout, worker, client, onClose, url, removed
-  const app = { tab: { id: 1 }, documentId: 'main', frameId: 0, url: 'http://localhost:5173/' }
+  const app = { tab: { id: 1 }, documentId: 'main', frameId: 0, url: appUrl }
   const send = (data, sender) => new Promise(resolve => worker(data, sender, resolve))
   const window = Object.assign(new EventTarget(), {
     setTimeout(fn, ms) { timeout = { fn, ms } },
     clearTimeout() { timeout = undefined },
   })
+  let click, badge, inject
   if (installed) {
     vm.runInNewContext(read('worker.js'), { URL, chrome: {
+      action: {
+        onClicked: { addListener(fn) { click = fn } },
+        async setBadgeText({ text }) { badge = text },
+      },
+      scripting: { async executeScript({ target, files }) {
+        assert.equal(target.tabId, 1)
+        assert.equal(files.join(), 'client.js')
+        inject()
+      } },
       storage: { local: {
         async get(keys) { return Object.fromEntries(keys.map(k => [k, cache[k]])) },
         async remove(keys) { for (const key of keys) delete cache[key] },
@@ -47,12 +57,14 @@ function setup(installed = true, gunRows, cache = {}) {
         },
       },
     } })
-    vm.runInNewContext(read('client.js'), { window, document, CustomEvent, chrome: { runtime: {
+    inject = () => vm.runInNewContext(read('client.js'), { window, document, CustomEvent, chrome: { runtime: {
       id: 'extension', sendMessage: data => send(data, app), onMessage: { addListener(fn) { client = fn } },
     } } })
+    if (installed !== 'manual') inject()
   }
   const connect = vm.runInNewContext(ui + '\nconnect', { crypto, document, window, CustomEvent })
-  const result = connect('2026-12-14', '2026-12-14', msg => status.push(msg), controller.signal)
+  const start = () => connect('2026-12-14', '2026-12-14', msg => status.push(msg), controller.signal)
+  const result = installed === 'manual' ? undefined : start()
   async function portal(text, querySelectorAll = () => [], querySelector = () => null, payload) {
     const here = new URL(url)
     const sender = { tab: { id: 2 }, documentId: 'portal', frameId: 0, url }
@@ -80,7 +92,7 @@ function setup(installed = true, gunRows, cache = {}) {
     await tick()
     return button
   }
-  return { result, portal, controller, status, send, close: () => onClose(2), get url() { return url },
+  return { result, start, click, get badge() { return badge }, portal, controller, status, send, close: () => onClose(2), get url() { return url },
     get timeout() { return timeout }, get removed() { return removed } }
 }
 
@@ -359,4 +371,21 @@ test('列表不可用时仅访问已核实的详情链接，名称改动实时�
   assert.equal(result.guns[0].name_issue, undefined)
   assert.equal(result.guns[2].pile_name, undefined)
   assert.match(result.guns[2].name_issue, /列表未加载/)
+})
+
+test('正式站已打开的页面可手动补接，重复点击不重复启动', async () => {
+  const url = 'https://longan.mozi365.com/#/sanitation/charging/monitor'
+  const ctx = setup('manual', undefined, {}, url)
+  await ctx.click({ id: 1, url: 'https://example.org/' })
+  assert.equal(ctx.badge, undefined)
+  await ctx.click({ id: 1, url })
+  await ctx.click({ id: 1, url })
+  assert.equal(ctx.badge, 'OK')
+  const result = ctx.start()
+  assert.equal(ctx.timeout.ms, 15000)
+  await tick()
+  assert.equal(ctx.timeout.ms, 25000)
+  assert.equal(ctx.url, 'https://www.ykccn.com/OMP/')
+  ctx.controller.abort()
+  await assert.rejects(result, /取消/)
 })

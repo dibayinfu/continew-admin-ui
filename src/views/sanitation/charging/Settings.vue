@@ -130,7 +130,7 @@ async function extension() {
       <li>解压下载的 ZIP 文件，保留解压后的文件夹。</li>
       <li>在地址栏打开 <code>chrome://extensions/</code>，开启「开发者模式」。</li>
       <li>点击「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。</li>
-      <li>刷新犀重页面，进入「数据源设置 → 系统」，点击「登录云快充并同步」。</li>
+      <li>允许插件访问 longan.mozi365.com 和 www.ykccn.com。刷新犀重页面，进入「数据源设置 → 系统」，点击「登录云快充并同步」。</li>
     </ol>
     <a-alert>更新插件时，覆盖原目录文件，在扩展管理页重新加载插件，再刷新犀重页面。</a-alert>
   </a-modal>
@@ -142,7 +142,7 @@ async function extension() {
       <a-alert>登录云快充原站并确认读取。仅在本页内存中保留本次终端状态和所选结算日期的订单，重新同步将替换快照。</a-alert>
       <div>结算日期 <a-range-picker v-model="dates" :disabled="busy" :allow-clear="false" value-format="YYYY-MM-DD" /></div>
       <div>首次使用或更新请<a-link @click="extension">下载同步插件</a-link>并解压。在 Chrome 扩展程序中打开开发者模式，加载解压目录，更新后重新加载扩展并刷新本页。</div>
-      <small>插件 1.5 自动读取电桩信息列表和详情中的设备器具名称，无需手动操作电桩详情。</small>
+      <small>插件 1.5.1 支持手动连接。在 Chrome 扩展菜单中点击同步插件，图标显示 OK 后重试。</small>
       <small>支持 longan.mozi365.com 和本机 5173、5174、5050 端口。未安装扩展可直接导入已有快照。</small>
       <input ref="input" type="file" hidden accept=".json" @change="importFile">
       <a-space wrap>

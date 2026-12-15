@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "犀重 · 龙安充电数据同步",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "minimum_chrome_version": "111",
   "description": "在云快充原站登录并确认后，同步龙安充电终端和订单到发起请求的犀重页面。",
-  "permissions": ["storage"],
+  "permissions": ["storage", "activeTab", "scripting"],
+  "action": { "default_title": "在当前犀重页面连接同步插件" },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
     {

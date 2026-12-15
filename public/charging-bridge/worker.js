@@ -3,6 +3,17 @@
 const portal = 'https://www.ykccn.com'
 const origins = ['https://longan.mozi365.com', ...['localhost', '127.0.0.1'].flatMap(host =>
   [5173, 5174, 5050].map(port => 'http://' + host + ':' + port))]
+// Only a user click on an approved app tab can reattach the client.
+chrome.action.onClicked.addListener(async tab => {
+  if (!tab.url || !origins.includes(new URL(tab.url).origin)) return
+  const tabId = tab.id
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['client.js'] })
+    await chrome.action.setBadgeText({ tabId, text: 'OK' })
+  } catch {
+    await chrome.action.setBadgeText({ tabId, text: '!' })
+  }
+})
 // Verified Longan detail links only. Always read the live name and validate the station and code.
 const knownPileIds = { '32010601351287': 4303286 }
 const storage = chrome.storage.session

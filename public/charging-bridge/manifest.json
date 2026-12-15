@@ -1,12 +1,18 @@
 {
   "manifest_version": 3,
   "name": "犀重 · 龙安充电数据同步",
-  "version": "1.1.0",
-  "minimum_chrome_version": "106",
+  "version": "1.5.0",
+  "minimum_chrome_version": "111",
   "description": "在云快充原站登录并确认后，同步龙安充电终端和订单到发起请求的犀重页面。",
   "permissions": ["storage"],
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
+    {
+      "matches": ["https://www.ykccn.com/OMP/PileRegulatoryInfoList*", "https://www.ykccn.com/OMP/PileRegulatoryInfoEdit*"],
+      "js": ["pile-response.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://longan.mozi365.com/*", "http://localhost/*", "http://127.0.0.1/*"],
       "js": ["client.js"],
@@ -14,7 +20,7 @@
     },
     {
       "matches": ["https://www.ykccn.com/OMP/*"],
-      "js": ["collect.js", "bridge.js"],
+      "js": ["names.js", "collect.js", "bridge.js"],
       "run_at": "document_idle"
     }
   ]

@@ -1,8 +1,9 @@
 import dayjs from 'dayjs'
 import { shallowRef } from 'vue'
 import type { Gun, Order } from './api'
+import { defaultDepartment, pileName } from './orderFields'
 
-type PortalOrder = Pick<Order, 'seq' | 'gun_name' | 'started' | 'ended' | 'energy' | 'amount' | 'plate' | 'start_soc' | 'end_soc'>
+type PortalOrder = Pick<Order, 'seq' | 'gun_name' | 'started' | 'ended' | 'energy' | 'amount' | 'plate' | 'start_soc' | 'end_soc'> & Partial<Pick<Order, 'vin' | 'department' | 'periods'>>
 interface Snapshot { observed: string, from: string, to: string, guns: Gun[], orders: PortalOrder[] }
 export const snapshot = shallowRef<(Omit<Snapshot, 'orders'> & { orders: Order[] })>()
 export function connect(from: string, to: string, status: (msg: string) => void, signal: AbortSignal): Promise<Snapshot> {
@@ -56,6 +57,9 @@ export function connect(from: string, to: string, status: (msg: string) => void,
         connected = true
         status('登录已确认，请在云快充窗口顶部点击「确认同步」')
         deadline(90000, '读取终端超时，请确认站点权限并在云快充窗口确认同步')
+      } else if (data.phase === 'names') {
+        status(`正在自动读取 ${data.count} 台电桩的名称，请保持同步窗口打开。`)
+        deadline(600000, '读取电桩名称超时，请检查云快充页面是否可用')
       } else if (data.phase === 'guns') {
         if (!Array.isArray(data.rows) || !data.rows.length) return fail('未查到龙安电站充电枪，请确认登录账号')
         guns = data.rows
@@ -71,7 +75,7 @@ export function connect(from: string, to: string, status: (msg: string) => void,
     status('正在检测同步扩展…')
     document.addEventListener('longan-sync-response', receive)
     signal.addEventListener('abort', cancel)
-    deadline(5000, '未连接同步扩展 1.1。请安装或更新扩展，重新加载扩展后刷新犀重页面。')
+    deadline(5000, '未连接同步扩展。请安装或更新扩展，重新加载扩展后刷新犀重页面。')
     dispatch('start')
   })
 }
@@ -101,7 +105,10 @@ export function accept(raw: Snapshot) {
     const seconds = dayjs(o.ended).diff(o.started, 'second')
     if (![o.started, o.ended, o.seq, o.plate].every((s) => typeof s === 'string') || !g || !o.seq || ids.has(o.seq) || !Number.isFinite(seconds) || seconds < 0 || !Number.isFinite(o.energy) || !Number.isFinite(o.amount)) throw invalid
     ids.add(o.seq)
-    return { ...g, ...o, seconds, origin: 'system', periods: '[]', reason: -1, vin: '', matched: '', kind: '', department: '', electricity: null, service_fee: null }
+    const vin = typeof o.vin === 'string' ? o.vin.trim().toUpperCase() : ''
+    const department = typeof o.department === 'string' && o.department.trim() ? o.department.trim() : defaultDepartment
+    const periods = typeof o.periods === 'string' ? o.periods : Array.isArray(o.periods) ? JSON.stringify(o.periods) : '[]'
+    return { ...g, ...o, seconds, origin: 'system', periods, reason: -1, vin, matched: '', kind: '', department, electricity: null, service_fee: null }
   })
   snapshot.value = { guns, orders, observed: raw.observed, from: raw.from, to: raw.to }
 }
@@ -117,7 +124,8 @@ export function systemData(path: string, p: Record<string, string>) {
   const rows = (source?.orders || []).filter((r) => {
     const day = r.started.slice(0, 10)
     return day >= p.from && day <= p.to && (!p.pile || p.pile === r.pile) && (!p.gun || p.gun === r.gun)
-      && (!p.seq || p.seq === r.seq) && (!p.plate || (p.exact === '1' ? p.plate === r.plate : r.plate?.includes(p.plate)))
+      && (!p.department || p.department === r.department)
+      && (!p.seq || p.seq === r.seq) && (!p.plate || (p.exact === '1' ? p.plate === r.plate : r.plate?.toUpperCase().includes(p.plate.toUpperCase())))
   }).sort((a, b) => b.started.localeCompare(a.started))
   const summary = totals(rows)
   if (path === 'orders') {
@@ -135,7 +143,7 @@ export function systemData(path: string, p: Record<string, string>) {
   }
   const piles = [...new Set(source?.guns.map((g) => g.pile))].map((pile) => {
     const guns = source!.guns.filter((g) => g.pile === pile)
-    return { pile, guns: guns.length, kw: guns[0].kw, ...totals(rows.filter((o) => o.pile === pile)) }
+    return { pile, pile_name: pileName(guns), guns: guns.length, kw: guns[0].kw, ...totals(rows.filter((o) => o.pile === pile)) }
   })
   return { summary, daily: group((o) => o.started.slice(0, 10)), hours: group((o) => String(dayjs(o.started).hour())), reasons: [], piles, vehicles: group((o) => o.plate).map((item) => ({ ...item, plate: item.bucket })) }
 }

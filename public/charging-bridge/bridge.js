@@ -1,4 +1,4 @@
-/* global collectCharging */
+/* global collectCharging, autoPileNames */
 ;(async () => {
   const job = await chrome.runtime.sendMessage({ action: 'hello' })
   if (!job?.phase) return
@@ -12,6 +12,15 @@
   button.style.cssText = 'background:#176aff;color:white;cursor:pointer;padding:8px 12px;border:0;border-radius:4px;white-space:nowrap'
   bar.append(label, button)
   document.body.append(bar)
+  if (phase === 'names') {
+    button.hidden = true
+    try {
+      await autoPileNames(job, send, text => { label.textContent = text })
+    } catch {
+      await send({ action: 'read-names', finish: true, reason: '电桩信息页面解析异常' })
+    }
+    return
+  }
   let busy = false
   let timer
   function proceed() {
@@ -37,7 +46,7 @@
     }
     const guns = phase === 'guns'
     const ready = text.includes(guns ? '终端列表' : '历史订单列表') && /共\s*\d+\s*条/.test(text)
-    label.textContent = '龙安 · ' + (guns ? '充电枪状态' : job.from + ' 至 ' + job.to + ' 订单摘要（含车辆标识）') + ' → ' + job.origin
+    label.textContent = '龙安 · ' + (guns ? '充电枪状态和电桩名称' : job.from + ' 至 ' + job.to + ' 订单摘要（含车辆标识）') + ' → ' + job.origin
     button.disabled = !ready
     button.textContent = ready ? '确认同步' : '列表加载中…'
     button.onclick = async e => {

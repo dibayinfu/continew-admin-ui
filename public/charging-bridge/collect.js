@@ -11,10 +11,16 @@ async function collectCharging(kind) {
   const station = '河南龙淼钧泽环卫充电站'
   const states = { 离线: 0, 空闲: 1, 占用: 2, 已占用: 2, 充电中: 3, 预约锁定: 4, 故障: 255 }
   function guns() {
+    const names = readPileNames(document)
     const rows = [...document.querySelectorAll('tr')].map(tr => tr.innerText.split('\t').map(s => s.trim()))
-    return rows.filter(a => a[5] === '521520' && a[4] === station && a[6]).map(a => ({
-      gun_name: a[3], gun: a[6], pile: a[7], model: a[10], kw: Number(a[11]), state: states[a[16]] ?? null,
-      station_name: station,
+    const headers = rows.find(a => a.includes('终端编码') && a.includes('电桩编码'))
+    if (!headers) return []
+    const index = label => headers.findIndex(h => h.startsWith(label))
+    const id = index('电站ID'), stationColumn = index('归属电站'), gun = index('终端编码'), pile = index('电桩编码')
+    const gunName = index('终端名称'), model = index('终端型号'), power = index('终端功率'), state = index('工作状态')
+    return rows.filter(a => a[id] === '521520' && a[stationColumn] === station && a[gun]).map(a => ({
+      pile_name: names.get(a[pile]), gun_name: a[gunName], gun: a[gun], pile: a[pile],
+      model: a[model], kw: Number(a[power]), state: states[a[state]] ?? null, station_name: station,
     }))
   }
   function orders() {

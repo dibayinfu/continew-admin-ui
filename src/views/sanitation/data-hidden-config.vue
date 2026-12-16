@@ -30,31 +30,7 @@
     <a-card class="config-card" :bordered="false">
       <a-tabs v-model:active-key="activeTab" size="large">
         <a-tab-pane key="general" title="常规设置">
-          <section class="settings-group">
-            <h3 class="settings-title">满溢参数配置</h3>
-            <div class="parameter-tip">
-              <icon-info-circle />
-              <span>仅影响箱体地图。进入新区间后连续达到指定时长才切换状态，等待期间保留原状态。低于接近满溢阈值立即恢复正常。</span>
-            </div>
-            <a-spin :loading="fillBusy">
-              <a-form v-if="fill" :model="fill" layout="vertical" style="max-width: 560px">
-                <div v-for="row in fillRows" :key="row.percent" class="fill-row">
-                  <a-form-item :label="row.label + '阈值（%）'">
-                    <a-input-number v-model="fill[row.percent]" :min="0" :max="100" :precision="0" />
-                  </a-form-item>
-                  <a-form-item :label="row.label + '持续时长（分钟）'">
-                    <a-input-number v-model="fill[row.minutes]" :min="0" :max="1440" :precision="0" />
-                  </a-form-item>
-                </div>
-                <p class="fill-help">达到阈值即进入对应区间。时长设为 0 分钟时立即生效。修改百分比后所有箱体重新计时。</p>
-                <a-space>
-                  <a-button type="primary" :loading="fillBusy" @click="saveFill">保存配置</a-button>
-                  <a-button :disabled="fillBusy" @click="resetFill">恢复默认</a-button>
-                </a-space>
-              </a-form>
-              <a-button v-else-if="!fillBusy" @click="loadFill">重新加载满溢参数</a-button>
-            </a-spin>
-          </section>
+          <FillSettings ref="fillSettings" />
         </a-tab-pane>
 
         <!-- 箱体 -->
@@ -142,7 +118,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import FillSettings from './components/FillSettings.vue'
 import { Message } from '@arco-design/web-vue'
 import {
   daasAuth,
@@ -187,47 +164,7 @@ const excludedPoints = ref<ExcludedPoint[]>([])
 const excludedPointIds = ref<Set<number>>(new Set())
 const collectorBaseUrl = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')
 
-const fillUrl = `${collectorBaseUrl}/api/collector/box-map/fill-settings`
-const fillRows = [
-  { label: '接近满溢', percent: 'nearPercent', minutes: 'nearMinutes' },
-  { label: '满溢', percent: 'fullPercent', minutes: 'fullMinutes' },
-] as const
-const defaults = { nearPercent: 70, nearMinutes: 5, fullPercent: 80, fullMinutes: 5 }
-const fill = ref<typeof defaults>()
-const fillBusy = ref(false)
-function resetFill() {
-  fill.value = { ...defaults }
-}
-async function requestFill(save: boolean) {
-  if (fillBusy.value) return
-  fillBusy.value = true
-  try {
-    const response = await fetch(fillUrl, save ? {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fill.value),
-    } : undefined)
-    if (!response.ok) throw new Error()
-    fill.value = await response.json()
-    if (save) Message.success('满溢参数已保存，箱体地图下次刷新时生效')
-  } catch {
-    Message.error(save ? '满溢参数保存失败' : '满溢参数加载失败')
-  } finally {
-    fillBusy.value = false
-  }
-}
-function loadFill() {
-  return requestFill(false)
-}
-function saveFill() {
-  const config = fill.value
-  if (!config) return
-  if (fillRows.some(({ percent, minutes }) => !Number.isInteger(config[percent]) || config[percent] < 0
-    || config[percent] > 100 || !Number.isInteger(config[minutes]) || config[minutes] < 0 || config[minutes] > 1440))
-    return Message.warning('请填写 0～100 的整数百分比和 0～1440 的整数分钟数')
-  if (config.nearPercent >= config.fullPercent) return Message.warning('接近满溢阈值必须小于满溢阈值')
-  return requestFill(true)
-}
+const fillSettings = ref<InstanceType<typeof FillSettings>>()
 
 const tokenModalVisible = ref(false)
 const tokenInput = ref(daasAuth.token)
@@ -362,7 +299,8 @@ async function loadAll(silent = false) {
   else if (!silent) Message.warning('数据加载失败，请检查网络或稍后重试')
 }
 async function refreshAll() {
-  await Promise.all([loadAll(), loadExcludedPoints(), loadFill()])
+  if (activeTab.value === 'general') return fillSettings.value?.load()
+  await Promise.all([loadAll(), loadExcludedPoints()])
 }
 
 let offBoxes: () => void
@@ -380,10 +318,12 @@ onMounted(() => {
   offPoints = subscribePointsUpdated((list) => {
     if (Array.isArray(list) && list.length) points.value = list as Point[]
   })
-  loadAll(true)
-  void loadFill()
-  void loadExcludedPoints()
 })
+// 常规设置仅使用本地原型数据，首次打开其他标签时再加载业务数据。
+watch(activeTab, () => {
+  void loadAll(true)
+  void loadExcludedPoints()
+}, { once: true })
 onBeforeUnmount(() => {
   offBoxes?.()
   offPoints?.()
@@ -404,8 +344,4 @@ onBeforeUnmount(() => {
 .modal-tip { margin-top: 0; color: #4e5969; }
 .modal-tip code { padding: 1px 4px; background: #f2f3f5; }
 .fill-high { color: #f53f3f; font-weight: 600; }
-.settings-group + .settings-group { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--color-border-2); }
-.settings-title { margin: 0 0 12px; color: var(--color-text-1); font-size: 16px; font-weight: 600; line-height: 24px; }
-.fill-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.fill-help { margin: 0 0 20px; color: var(--color-text-2); line-height: 1.6; }
 </style>

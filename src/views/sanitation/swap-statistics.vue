@@ -32,36 +32,60 @@
       </section>
       <section class="panel ranking">
         <div class="heading">
-          <h3>运单排行</h3>
+          <h3>运营排行</h3>
           <a-radio-group v-model="rankMetric" type="button" size="small">
             <a-radio value="taskCount">乡镇运单</a-radio>
             <a-radio value="weightTon">乡镇垃圾量</a-radio>
             <a-radio value="driver">司机运单</a-radio>
+            <a-radio value="mileage">车辆里程</a-radio>
           </a-radio-group>
         </div>
-        <div v-if="driverMode && ranking.length" class="rank-line driver-columns driver-labels">
-          <span>已完成</span><span>其中强制</span>
-        </div>
-        <div class="rank-list">
-          <a-empty v-if="!ranking.length" description="暂无排行数据" />
-          <button v-for="(row, index) in ranking" :key="row.name" type="button" class="rank-line rank-item"
-            :class="{ 'driver-columns': driverMode, active: isRankSelected(row.name) }" @click="selectRank(row.name)">
-            <b>{{ index + 1 }}</b>
-            <span class="rank-name" :title="row.name">{{ row.name }}<i :style="{ width: (row.value / (ranking[0].value || 1)) * 100 + '%' }" /></span>
-            <strong>{{ rankMetric === 'weightTon' ? formatWeight(row.value) + ' 吨' : row.value + ' 单' }}</strong>
-            <span v-if="driverMode" class="forced-count" :class="{ highlighted: row.forcedCount }">
-              {{ row.forcedCount == null ? '—' : row.forcedCount + ' 单' }}
-            </span>
-          </button>
-        </div>
-        <button v-if="driverMode && unassigned" class="unassigned" @click="drill({ unassigned: true, dateBy: 'completed', status: '已完成' })">未分配司机 {{ unassigned }} 单，未计入排名 <icon-right /></button>
+        <template v-if="mileageMode">
+          <div v-if="progress" class="mileage-info muted" role="status">{{ progress }}</div>
+          <div v-if="ranked.length" class="mileage-list">
+            <div class="rank-line mileage-columns mileage-labels muted">
+              <span>#</span><span>车牌号 / 司机</span><span>里程 (km)</span>
+              <span title="按车牌号和完成时间统计，含强制完成">完成单量</span>
+              <span title="车辆行驶里程（含空驶）÷ 该车完成单量">公里/单</span>
+            </div>
+            <button v-for="(row, index) in ranked" :key="row.plate" type="button"
+              class="rank-line rank-item mileage-columns" :class="{ active: applied.exactVehicle && applied.vehicle === row.plate }"
+              @click="selectVehicle(row.plate)">
+              <b>{{ row.km == null ? '—' : index + 1 }}</b>
+              <span :title="row.model" class="mileage-vehicle">
+                {{ row.plate }}
+                <span class="muted">{{ row.drivers.join('、') || '—' }}</span>
+              </span>
+              <strong :class="{ muted: row.km == null }">{{ row.label }}</strong>
+              <span>{{ row.count }}</span><span>{{ row.average }}</span>
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <div v-if="driverMode && ranking.length" class="rank-line driver-columns driver-labels">
+            <span>已完成</span><span>其中强制</span>
+          </div>
+          <div class="rank-list">
+            <a-empty v-if="!ranking.length" description="暂无排行数据" />
+            <button v-for="(row, index) in ranking" :key="row.name" type="button" class="rank-line rank-item"
+              :class="{ 'driver-columns': driverMode, active: isRankSelected(row.name) }" @click="selectRank(row.name)">
+              <b>{{ index + 1 }}</b>
+              <span class="rank-name" :title="row.name">{{ row.name }}<i :style="{ width: (row.value / (ranking[0].value || 1)) * 100 + '%' }" /></span>
+              <strong>{{ rankMetric === 'weightTon' ? formatWeight(row.value) + ' 吨' : row.value + ' 单' }}</strong>
+              <span v-if="driverMode" class="forced-count" :class="{ highlighted: row.forcedCount }">
+                {{ row.forcedCount == null ? '—' : row.forcedCount + ' 单' }}
+              </span>
+            </button>
+          </div>
+          <button v-if="driverMode && unassigned" class="unassigned" @click="drill({ unassigned: true, dateBy: 'completed', status: '已完成' })">未分配司机 {{ unassigned }} 单，未计入排名 <icon-right /></button>
+        </template>
       </section>
     </div>
 
     <section class="panel details">
       <div class="heading">
         <div class="detail-title"><h3>运单明细</h3><span class="muted">共 {{ pagination.total }} 单</span>
-          <a-tag v-if="filters.dateBy === 'completed'" color="arcoblue" closable @close="reset">按完成时间</a-tag>
+          <a-tag v-if="filters.dateBy === 'completed'" color="arcoblue" closable @close="reset">按完成时间{{ filters.mileageTo ? ' · 截至 ' + filters.mileageTo : '' }}</a-tag>
           <a-tooltip v-if="filters.forcedOnly" content="仅显示强制完成，点击取消筛选">
             <button class="force-filter" aria-label="取消强制完成筛选" @click="changeStatus"><icon-exclamation-circle-fill class="force-icon" /><icon-close /></button>
           </a-tooltip>
@@ -75,7 +99,7 @@
       <div class="detail-filter" @keyup.enter="search">
         <a-input v-model="filters.taskNo" placeholder="运单号" allow-clear />
         <a-input v-model="filters.boxNo" placeholder="箱号" allow-clear />
-        <a-input v-model="filters.vehicle" placeholder="车牌号" allow-clear />
+        <a-input v-model="filters.vehicle" placeholder="车牌号" allow-clear @input="filters.exactVehicle = false" @clear="filters.exactVehicle = false" />
         <a-auto-complete v-model="filters.driver" :data="driverOptions" placeholder="司机姓名" allow-clear @input="editDriver" @clear="editDriver" />
         <a-select v-model="filters.township" placeholder="全部乡镇" allow-clear allow-search :options="townOptions" @change="search" />
         <a-select v-model="filters.status" aria-label="运单状态" :options="statuses" @change="changeStatus" />
@@ -129,6 +153,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
+import { useVehicleMileage } from './useVehicleMileage'
 import dayjs from 'dayjs'
 import { beijingDate } from '@/utils/beijing-time'
 
@@ -152,7 +177,9 @@ const today = beijingDate()
 const dates = ref([today, today])
 const range = ref({ from: today, to: today })
 const preset = ref<Preset | ''>('today')
-const rankMetric = ref<'taskCount' | 'weightTon' | 'driver'>('driver')
+const rankMetric = ref<'taskCount' | 'weightTon' | 'driver' | 'mileage'>('driver')
+const mileageMode = computed(() => rankMetric.value === 'mileage')
+const { ranked, progress, through } = useVehicleMileage(mileageMode, range)
 const driverMode = computed(() => rankMetric.value === 'driver')
 const loading = ref(false)
 const recordLoading = ref(false)
@@ -173,6 +200,7 @@ const cards = computed(() => {
 })
 const ranking = computed(() => {
   const metric = rankMetric.value
+  if (metric === 'mileage') return []
   if (metric === 'driver') return overview.value.drivers.flatMap(row => row.driverName
     ? [{ name: row.driverName, value: row.taskCount, forcedCount: row.forcedCount }] : [])
   return overview.value.townships.map(row => ({ name: row.townshipName, value: Number(row[metric]), forcedCount: null }))
@@ -185,7 +213,7 @@ const statuses = ['全部', '待接单', '已接单', '收运中', '已完成', 
   .map(label => ({ label, value: label === '全部' ? '' : label }))
 const defaults = {
   day: '', dateBy: 'created', taskNo: '', boxNo: '', vehicle: '', driver: '', township: '', status: '',
-  exactDriver: false, unassigned: false, forcedOnly: false,
+  mileageTo: '', exactVehicle: false, exactDriver: false, unassigned: false, forcedOnly: false,
 }
 const filters = reactive({ ...defaults })
 const applied = ref({ ...defaults })
@@ -238,10 +266,10 @@ function setRange(value: Preset) {
 function recordParams() {
   const { day, dateBy, taskNo, boxNo, vehicle, driver, township, status, exactDriver, unassigned } = applied.value
   return new URLSearchParams({
-    from: day || range.value.from, to: day || range.value.to, dateBy,
+    from: day || range.value.from, to: day || applied.value.mileageTo || range.value.to, dateBy,
     taskNo: taskNo || '', boxNo: boxNo || '', vehicle: vehicle || '', driver: driver || '',
     township: township || '', status: applied.value.forcedOnly ? '强制完成' : status, exactTown: 'true',
-    exactDriver: String(exactDriver), unassigned: String(unassigned),
+    exactVehicle: String(applied.value.exactVehicle), exactDriver: String(exactDriver), unassigned: String(unassigned),
   })
 }
 async function getJson<T>(path: string, query: URLSearchParams): Promise<T> { const response = await fetch(`${base}/api/metrics/transport-statistics${path}?${query}`); if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json() as Promise<T> }
@@ -306,7 +334,7 @@ async function exportRecords() {
 }
 function changeStatus() {
   filters.forcedOnly = false
-  if (filters.status !== '已完成') filters.dateBy = 'created'
+  if (filters.status !== '已完成') { filters.dateBy = 'created'; filters.mileageTo = '' }
   search()
 }
 function search() {
@@ -325,6 +353,10 @@ function editDriver() {
 function isRankSelected(name: string) {
   const f = applied.value
   return driverMode.value ? f.exactDriver && f.driver === name : f.township === name
+}
+function selectVehicle(plate: string) {
+  if (applied.value.exactVehicle && applied.value.vehicle === plate) return reset()
+  drill({ dateBy: 'completed', mileageTo: through.value !== range.value.to ? through.value : '', exactVehicle: true, vehicle: plate, status: '已完成' })
 }
 function selectRank(name: string) {
   if (isRankSelected(name)) return reset()
@@ -363,7 +395,7 @@ button { cursor: pointer; border: 0; color: inherit; font: inherit; background: 
 .metric strong { font-size: 22px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 .metric div { margin-top: 4px; }
 .arrow { position: absolute; top: 12px; right: 12px; color: var(--color-text-3); }
-.panels { grid-template-columns: minmax(0, 1.7fr) minmax(395px, 1fr); }
+.panels { grid-template-columns: minmax(0, 1.7fr) minmax(440px, 1fr); }
 .chart { width: 100%; height: 232px; margin-top: 12px; }
 .panels :deep(.arco-empty) { margin: 65px auto; }
 .ranking { display: flex; flex-direction: column; }
@@ -371,6 +403,14 @@ button { cursor: pointer; border: 0; color: inherit; font: inherit; background: 
 .rank-item > :first-child { text-align: center; }
 .rank-item > :nth-child(2) { text-align: left; }
 .rank-list { margin-top: 10px; height: 210px; overflow-y: auto; }
+.mileage-info { margin: auto; padding: 24px 0; text-align: center; }
+.mileage-list { margin-top: 10px; height: 210px; overflow: auto; }
+.mileage-columns { grid-template-columns: 22px minmax(86px, 1fr) 76px 54px 60px; min-width: 330px; gap: 5px; }
+.mileage-list .rank-item { height: auto; min-height: 46px; padding-block: 5px; }
+.mileage-vehicle { line-height: 18px; }
+.mileage-vehicle .muted { display: block; overflow-wrap: anywhere; }
+.mileage-labels { position: sticky; top: 0; height: 26px; background: var(--color-bg-2); }
+.mileage-labels :nth-child(2) { text-align: left; }
 .driver-columns { grid-template-columns: 24px minmax(0, 1fr) 58px 64px; gap: 6px; }
 .driver-labels { height: 20px; margin-top: 10px; font-size: 12px; color: var(--color-text-3); }
 .driver-labels span:first-child { grid-column: 3; }

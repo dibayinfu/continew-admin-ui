@@ -5,17 +5,17 @@
     <template v-else>
       <p v-if="analysis.basic.boxName" class="location">{{ analysis.basic.boxName }}</p>
       <div class="facts">
-        <span>垃圾占比<b>{{ percent(analysis.basic.fillLevel) }}</b></span>
+        <span>装载率<b>{{ percent(analysis.basic.fillLevel) }}</b></span>
         <span>满溢标记<b>{{ analysis.basic.overflowStatus == null ? '未知' : analysis.basic.overflowStatus === 1 ? '满溢' : '未满溢' }}</b></span>
         <span>当前停留<b>{{ duration(analysis.residence?.durationMinutes) }}</b></span>
         <span>连续满溢<b>{{ analysis.overflow?.overflowing === false ? '未满溢' : duration(analysis.overflow?.durationMinutes) }}</b></span>
       </div>
       <p class="location">{{ [analysis.residence?.townshipName, analysis.residence?.villageName, analysis.residence?.pointName].filter(Boolean).join(' · ') || '未匹配收集点' }}</p>
-      <div class="curve-title"><b>垃圾占比变化</b><small>近 3 天 · 北京时间</small></div>
+      <div class="curve-title"><b>装载率变化</b><small>近 3 天 · 北京时间</small></div>
       <VChart v-if="hasSamples" class="curve" :option="option" :theme="appStore.theme === 'dark' ? 'dark' : undefined" autoresize />
-      <p v-else class="missing">{{ analysis.fillHistory?.message || '该时段暂无有效垃圾占比数据' }}</p>
-      <small class="curve-note" v-if="hasSamples">横轴：采集时间 · 纵轴：垃圾占比（0–100%）。悬停查看，拖动底部缩放。缺测及超过 1 小时的采集间隔断线显示。</small>
-      <p v-if="hasSamples && analysis.fillHistory?.summary" class="location">有效采集 {{ analysis.fillHistory.summary.validCount }} 个点 · 占比范围 {{ percent(analysis.fillHistory.summary.minFillLevel) }}～{{ percent(analysis.fillHistory.summary.maxFillLevel) }}</p>
+      <p v-else class="missing">{{ analysis.fillHistory?.message || '该时段暂无有效装载率数据' }}</p>
+      <small class="curve-note" v-if="hasSamples">横轴：采集时间 · 纵轴：装载率（0–100%）。悬停查看，拖动底部缩放。缺测及超过 1 小时的采集间隔断线显示。</small>
+      <p v-if="hasSamples && analysis.fillHistory?.summary" class="location">有效采集 {{ analysis.fillHistory.summary.validCount }} 个点 · 装载率范围 {{ percent(analysis.fillHistory.summary.minFillLevel) }}～{{ percent(analysis.fillHistory.summary.maxFillLevel) }}</p>
       <p v-if="analysis.fillHistory?.summary?.validCount === 1" class="missing">只有一个有效数据点，暂不能判断变化趋势。</p>
       <p v-if="analysis.fillHistory?.truncated" class="missing">数据较多，仅展示最近 2000 个采集点；分析以展示时段为准。</p>
       <div class="curve-title"><b>运输任务</b><small>最多 5 条 · 未完成优先</small></div>
@@ -72,7 +72,7 @@ const option = computed(() => {
       trigger: 'axis', renderMode: 'richText',
       formatter: (params: Array<{ value: [number, number | null] }>) => {
         const point = params[0]?.value
-        return point ? `${beijingDateTime(new Date(point[0]), ' ')}\n垃圾占比 ${percent(point[1])}` : ''
+        return point ? `${beijingDateTime(new Date(point[0]), ' ')}\n装载率 ${percent(point[1])}` : ''
       },
     },
     xAxis: {
@@ -80,7 +80,7 @@ const option = computed(() => {
       axisLabel: { fontSize: 10, hideOverlap: true, formatter: (value: number) => timeLabel(beijingDateTime(new Date(value))) },
       axisPointer: { label: { formatter: (params: { value: number }) => beijingDateTime(new Date(params.value), ' ') } },
     },
-    yAxis: { type: 'value', name: '垃圾占比', min: 0, max: 100, interval: 25, axisLabel: { fontSize: 10, formatter: '{value}%' } },
+    yAxis: { type: 'value', name: '装载率', min: 0, max: 100, interval: 25, axisLabel: { fontSize: 10, formatter: '{value}%' } },
     dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 4, labelFormatter: (value: number) => timeLabel(beijingDateTime(new Date(value))) }],
     series: [{ type: 'line', data, smooth: false, connectNulls: false, showSymbol: samples.value.length <= 30, symbolSize: 6, lineStyle: { width: 2, color: '#165dff' }, itemStyle: { color: '#165dff' } }],
   }

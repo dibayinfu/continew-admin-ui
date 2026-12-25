@@ -12,6 +12,7 @@
         <a-tag v-else-if="transportTasksError" color="orange">运单未更新</a-tag>
         <a-tag v-if="vehicleLoading" color="blue">车辆更新中</a-tag>
         <a-tag v-else-if="vehicleError" color="orange">车辆未更新</a-tag>
+        <a-tag v-if="bigBoxesError" color="orange">大勾臂箱未更新</a-tag>
         <a-tag v-if="vehicleTypesLoading" color="blue">车型更新中</a-tag>
         <a-tag v-else-if="vehicleTypesError" color="orange">车型未更新</a-tag>
         <a-button type="primary" :loading="cloudLoading" @click="refreshMapData()">
@@ -34,13 +35,13 @@
             <a-doption @click="openTokenModal">Token</a-doption>
             <a-doption @click="openRefreshSettings">刷新设置</a-doption>
             <a-doption @click="importVisible = true">导入 JSON</a-doption>
-            <a-doption :disabled="!selectedBox" @click="copyLocationLink">复制定位链接</a-doption>
+            <a-doption v-if="selectedVehicle" @click="copyLocationLink">复制定位链接</a-doption>
           </template>
         </a-dropdown>
       </a-space>
     </div>
 
-    <a-tooltip v-if="!aiVisible && !metricHistoryTarget && !historyVisible" content="打开 AI助手" position="right">
+    <a-tooltip v-if="!aiVisible && !metricHistoryTarget && !vehicleHistoryOpen && !historyVisible" content="打开 AI助手" position="right">
       <a-button class="ai-floating-trigger" type="primary" shape="circle" aria-label="打开 AI助手" @click="openAiAssistant">
         <template #icon><icon-robot /></template>
       </a-button>
@@ -94,7 +95,7 @@
                   <footer>{{ message.reply.dispatchGuide.nextStep }}</footer>
                 </section>
                 <section v-if="message.reply?.priorityRanking?.length" class="ai-priority-ranking">
-                  <header><div><b>{{ message.reply.visualization?.title || '优先清运排名' }}</b><span>由满溢率、满溢时长、停留时长三项综合评分得出</span></div><em>满分 100</em></header>
+                  <header><div><b>{{ message.reply.visualization?.title || '优先清运排名' }}</b><span>由装载率、满溢时长、停留时长三项综合评分得出</span></div><em>满分 100</em></header>
                   <div v-if="message.reply.visualization?.type !== 'bar'" class="ai-priority-table-wrap">
                     <table class="ai-priority-table">
                       <thead><tr><th>排名</th><th>箱体</th><th>收集点</th><th>综合评分</th></tr></thead>
@@ -117,7 +118,7 @@
                 <section v-if="message.reply?.boxList?.items?.length" class="ai-transport-visualization">
                   <header><div><b>{{ message.reply.visualization?.title || '箱体明细' }}</b><span>按乡镇、村庄、箱号排列；不含综合评分</span></div><span>共 {{ message.reply.boxList.totalCount ?? message.reply.boxList.items.length }} 个</span></header>
                   <div class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-box-list-table"><thead><tr><th>乡镇</th><th>村庄</th><th>箱号</th><th>收集点</th><th>满溢率</th></tr></thead><tbody>
+                    <table class="ai-transport-table ai-box-list-table"><thead><tr><th>乡镇</th><th>村庄</th><th>箱号</th><th>收集点</th><th>装载率</th></tr></thead><tbody>
                       <tr v-for="item in message.reply.boxList.items" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td>{{ item.townshipName || '未归属' }}</td><td>{{ item.villageName || '未归属' }}</td><td><b>{{ item.boxNo }}号</b></td><td>{{ item.pointName || '未匹配收集点' }}</td><td>{{ Math.round(item.fillLevel) }}%</td></tr>
                     </tbody></table>
                   </div>
@@ -145,7 +146,7 @@
                 <section v-if="message.reply?.residenceDuration" class="ai-transport-visualization">
                   <header><b>停留较久的箱体</b><span>按停留时长降序<span v-if="message.reply.residenceDuration.minDurationHours"> · 至少 {{ message.reply.residenceDuration.minDurationHours }} 小时</span></span></header>
                   <div v-if="message.reply.residenceDuration.items?.length" class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>停留时长</th><th>垃圾占比</th></tr></thead><tbody>
+                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>停留时长</th><th>装载率</th></tr></thead><tbody>
                       <tr v-for="item in message.reply.residenceDuration.items" :key="item.boxId" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td><b>{{ item.boxNo }}号</b></td><td :title="[item.townshipName, item.villageName, item.pointName].filter(Boolean).join(' · ')">{{ item.pointName || '未匹配' }}</td><td>{{ formatResidenceDuration(item.durationMinutes) }}</td><td>{{ item.fillLevel == null ? '未知' : `${Number(item.fillLevel.toFixed(2))}%` }}</td></tr>
                     </tbody></table>
                   </div>
@@ -162,7 +163,7 @@
                 <section v-if="message.reply?.overflowDuration" class="ai-transport-visualization">
                   <header><b>持续满溢箱体</b><span>按满溢时长降序</span></header>
                   <div v-if="hasOverflowDurationData(message.reply)" class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>满溢时长</th><th>垃圾占比</th></tr></thead><tbody>
+                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>满溢时长</th><th>装载率</th></tr></thead><tbody>
                       <tr v-for="item in overflowDurationRows(message.reply)" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td><b>{{ item.boxNo }}号</b></td><td :title="overflowLocation(item)">{{ item.pointName || '未匹配' }}</td><td>{{ formatResidenceDuration(item.durationMinutes!) }}</td><td>{{ item.fillLevel == null ? '未知' : `${Number(item.fillLevel.toFixed(2))}%` }}</td></tr>
                     </tbody></table>
                   </div>
@@ -191,7 +192,7 @@
     <a-card class="filter-card" :bordered="false">
       <div class="filter-block locate-block">
         <span class="filter-label">快速定位</span>
-        <a-auto-complete v-model="keyword" class="locate-input" :data="locateSuggestions.slice(0, 8)" :filter-option="false" allow-clear aria-label="箱号或勾臂车车牌号" placeholder="输入箱号车牌号" @select="onLocateSelect" @press-enter="onLocateEnter">
+        <a-auto-complete v-model="keyword" class="locate-input" :data="locateSuggestions.slice(0, 8)" :filter-option="false" allow-clear aria-label="箱号、大箱设备号或勾臂车车牌号" placeholder="箱号、设备号或车牌" @select="onLocateSelect" @press-enter="onLocateEnter">
           <template #prefix><icon-search /></template>
           <template v-if="locateSuggestions.length > 8" #footer>
             <div class="locate-suggestions-footer">请输入更完整的箱号或车牌</div>
@@ -256,6 +257,11 @@
             </a-tooltip>
           </div>
           <div class="vehicle-legend">
+            <a-checkbox-group v-model="enabledBoxTypes" aria-label="箱体图层筛选">
+              <a-checkbox v-for="type in BOX_TYPES" :key="type" :value="type">
+                <i class="vehicle-legend-dot" :class="{ 'big-box': type === '大勾臂箱' }"></i>{{ type }}（{{ type === '大勾臂箱' ? displayedBigBoxes.length : smallBoxes.length }}）
+              </a-checkbox>
+            </a-checkbox-group>
             <a-checkbox-group v-model="enabledVehicleTypes" aria-label="车辆图层筛选">
               <a-checkbox v-for="type in vehicleTypes" :key="type" :value="type">
                 <i class="vehicle-legend-dot" :class="vehicleTypeClass(type)"></i>{{ type }}（{{ vehicleTypeCounts.get(type) || 0 }}）
@@ -272,30 +278,34 @@
           <div class="detail-panel-header">
             <div class="detail-title"><span class="box-no">箱体编号</span><h2>{{ selectedBox.containerNo }}</h2></div>
             <a-space size="mini">
-              <a-button type="text" size="mini" class="detail-close-btn" @click="selectedBox = undefined">
+              <a-button type="text" size="mini" class="detail-close-btn" @click="selectedBox = undefined; drawMarkers(false)">
                 <template #icon><icon-close /></template>
               </a-button>
             </a-space>
           </div>
           <div class="detail-scroll">
           <div class="detail-heading">
-            <a-tag :color="statusColor(selectedBox)">{{ statusText(selectedBox) }}</a-tag>
+            <a-tag :color="selectedBox.big ? 'cyan' : 'arcoblue'">{{ boxType(selectedBox) }}</a-tag>
+            <a-tag v-if="!selectedBox.big || hasFillLevel(selectedBox) || selectedBox.mapStatus === 'FULL'" :color="statusColor(selectedBox)">{{ statusText(selectedBox) }}</a-tag>
             <a-tag v-if="selectedBox.onlineStatus === 1" color="red">设备离线</a-tag>
             <div class="box-detail-actions">
               <a-tooltip content="创建运单"><a-button class="create-task-action" type="primary" status="warning" size="mini" aria-label="创建运单" @click="openCreateTask"><template #icon><icon-plus-circle /></template></a-button></a-tooltip>
-              <a-tooltip content="垃圾占比曲线"><a-button type="primary" size="mini" aria-label="垃圾占比曲线" @click="openMetricHistory('fillLevel')"><template #icon><BoxHistoryIcon type="fillLevel" /></template></a-button></a-tooltip>
-              <a-tooltip content="温度曲线"><a-button type="primary" size="mini" aria-label="温度曲线" @click="openMetricHistory('temperature')"><template #icon><BoxHistoryIcon type="temperature" /></template></a-button></a-tooltip>
-              <a-tooltip content="电量曲线"><a-button type="primary" size="mini" aria-label="电量曲线" @click="openMetricHistory('battery')"><template #icon><BoxHistoryIcon type="battery" /></template></a-button></a-tooltip>
+              <a-tooltip content="装载率曲线"><a-button type="primary" size="mini" aria-label="装载率曲线" @click="openMetricHistory('fillLevel')"><template #icon><BoxHistoryIcon type="fillLevel" /></template></a-button></a-tooltip>
+              <a-tooltip v-if="!selectedBox.big" content="温度曲线"><a-button type="primary" size="mini" aria-label="温度曲线" @click="openMetricHistory('temperature')"><template #icon><BoxHistoryIcon type="temperature" /></template></a-button></a-tooltip>
+              <a-tooltip v-if="!selectedBox.big" content="电量曲线"><a-button type="primary" size="mini" aria-label="电量曲线" @click="openMetricHistory('battery')"><template #icon><BoxHistoryIcon type="battery" /></template></a-button></a-tooltip>
               <a-tooltip content="历史轨迹"><a-button type="primary" size="mini" aria-label="历史轨迹" @click="openHistoryTrack()"><template #icon><BoxHistoryIcon type="track" /></template></a-button></a-tooltip>
             </div>
-            <span class="report-time">上报时间：{{ selectedBox.reportTime }}</span>
+            <span class="report-time">最后上报：{{ selectedBox.reportTime }}</span>
           </div>
           <div class="fill-summary" :class="markerTone(selectedBox)">
-            <span>垃圾占比</span>
-            <strong>{{ formatFillLevel(selectedBox) }}%</strong>
-            <div class="fill-track"><i :style="{ width: `${fillLevelPercent(selectedBox)}%` }"></i></div>
-            <div v-if="selectedBox.mapStatus === 'FULL'" class="overflow-duration-summary"><span>满溢时长</span><b>{{ currentOverflowDuration }}</b></div>
+            <span>装载率</span>
+            <strong>{{ formatFillLevel(selectedBox) }}</strong>
+            <div v-if="hasFillLevel(selectedBox)" class="fill-track"><i :style="{ width: `${fillLevelPercent(selectedBox)}%` }"></i></div>
+            <span v-if="selectedBox.big && selectedBox.fillLevel === -1">最后一次上报仅含定位，未读取到装载率</span>
+            <div v-if="!selectedBox.big && selectedBox.mapStatus === 'FULL'" class="overflow-duration-summary"><span>满溢时长</span><b>{{ currentOverflowDuration }}</b></div>
           </div>
+          <BoxFillTrend :key="selectedBox.big ? selectedBox.deviceNo : selectedBox.id"
+            :box-id="selectedBox.id" :big-device-no="selectedBox.big ? selectedBox.deviceNo : undefined" />
           <div class="location-summary">
             <span class="section-label">乡镇村庄</span>
             <b>{{ selectedArea.township || '未匹配乡镇' }} · {{ selectedArea.village || '未匹配村庄' }}</b>
@@ -322,9 +332,9 @@
             <div class="detail-grid">
               <div class="detail-grid-item full"><span>箱体名称</span><b>{{ selectedBox.containerName }}</b></div>
               <div class="detail-grid-item"><span>容量</span><b>{{ selectedBox.capacity }} 吨</b></div>
-              <div class="detail-grid-item"><span>温度</span><b>{{ selectedBox.temperature }} ℃</b></div>
-              <div class="detail-grid-item"><span>电量</span><b>{{ selectedBox.voltage }}%</b></div>
-              <div class="detail-grid-item"><span>开关状态</span><b>{{ selectedBox.switchStatus === '0' ? '关' : '开' }}</b></div>
+              <div v-if="!selectedBox.big" class="detail-grid-item"><span>温度</span><b>{{ selectedBox.temperature }} ℃</b></div>
+              <div v-if="!selectedBox.big" class="detail-grid-item"><span>电量</span><b>{{ selectedBox.voltage }}%</b></div>
+              <div v-if="!selectedBox.big" class="detail-grid-item"><span>开关状态</span><b>{{ selectedBox.switchStatus === '0' ? '关' : '开' }}</b></div>
               <div class="detail-grid-item full"><span>设备号</span><b>{{ selectedBox.deviceNo }}</b></div>
             </div>
             <div class="coordinate-block">
@@ -348,22 +358,34 @@
 
         <a-card v-if="selectedVehicle" class="detail-card vehicle-detail-card" :bordered="false">
           <div class="detail-panel-header">
-            <div class="detail-title"><span class="box-no">车牌号</span><h2>{{ selectedVehicle.plateNumber || selectedVehicle.id }}</h2></div>
+            <div class="detail-title">
+              <span class="box-no">{{ !selectedVehicle.plateNumber ? '车辆 ID' : vehicleTypeOf(selectedVehicle) === '小三轮' ? '车辆编号' : '车牌号' }}</span>
+              <h2>{{ selectedVehicle.plateNumber || selectedVehicle.id }}</h2>
+            </div>
             <a-button type="text" size="mini" class="detail-close-btn" aria-label="关闭车辆详情" @click="closeVehicleInfo">
               <template #icon><icon-close /></template>
             </a-button>
           </div>
           <div class="detail-scroll">
             <div class="detail-heading">
-              <a-tag :color="vehicleStatus(selectedVehicle) === 'charging' ? 'arcoblue' : vehicleStatus(selectedVehicle) === 'online' ? 'green' : 'gray'">{{ vehicleStatusText(selectedVehicle) }}</a-tag>
-              <a-tag>{{ vehicleTypeOf(selectedVehicle) || '未分类' }}</a-tag>
+              <a-tag :color="vehicleTypeOf(selectedVehicle) === '大勾臂车' ? 'cyan' : 'arcoblue'">{{ vehicleTypeOf(selectedVehicle) || '未分类' }}</a-tag>
+              <a-tag :color="vehicleStatus(selectedVehicle) === 'offline' ? 'red' : 'green'">{{ vehicleStatusText(selectedVehicle) }}</a-tag>
+              <div class="box-detail-actions">
+                <a-tooltip v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :content="selectedVehicle.vinCode ? '电量曲线' : '缺少车架号，无法查询曲线'">
+                  <span><a-button type="primary" size="mini" aria-label="电量曲线" :disabled="!selectedVehicle.vinCode" @click="vehicleHistoryOpen = true"><template #icon><BoxHistoryIcon type="battery" /></template></a-button></span>
+                </a-tooltip>
+                <a-tooltip content="复制定位链接"><a-button type="primary" size="mini" aria-label="复制定位链接" @click="copyLocationLink"><template #icon><icon-copy /></template></a-button></a-tooltip>
+                <a-tooltip content="高德打开"><a-button type="primary" size="mini" aria-label="高德打开" @click="openAmap"><template #icon><icon-location /></template></a-button></a-tooltip>
+              </div>
             </div>
-            <div class="location-summary vehicle-location-summary">
-              <span class="section-label">当前位置</span>
+            <VehicleBattery v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :key="selectedVehicle.id"
+              :vehicle="selectedVehicle" :charging="vehicleStatus(selectedVehicle) === 'charging'"
+              :offline="vehicleStatus(selectedVehicle) === 'offline'" />
+            <div class="location-summary">
+              <span class="section-label">驾驶员</span>
+              <b>{{ selectedVehicleDriver || (vehicleDriverState === 'loading' ? '加载中…' : vehicleDriverState === 'error' ? '获取失败，请重新点击车辆重试' : '未绑定驾驶员') }}</b>
+              <span class="section-label">位置</span>
               <b>{{ selectedVehicleLocation }}</b>
-            </div>
-            <div class="detail-grid vehicle-detail-grid">
-              <div class="detail-grid-item full"><span>驾驶员</span><b>{{ selectedVehicleDriver || (vehicleDriverState === 'loading' ? '加载中…' : vehicleDriverState === 'error' ? '获取失败，请重新点击车辆重试' : '未绑定驾驶员') }}</b></div>
             </div>
             <details v-if="vehicleTypeOf(selectedVehicle) === '小勾臂车'" :key="selectedVehicle.id" class="more-details vehicle-orders" :open="vehicleTasksExpanded" @toggle="vehicleTasksExpanded = ($event.target as HTMLDetailsElement).open">
               <summary>今日运单（{{ selectedVehicleTasks.length }}）</summary>
@@ -382,6 +404,7 @@
             <details class="more-details">
               <summary>更多车辆信息</summary>
               <div class="detail-grid">
+                <div v-if="selectedVehicle.organizationName" class="detail-grid-item full"><span>所属机构</span><b>{{ selectedVehicle.organizationName }}</b></div>
                 <div class="detail-grid-item full"><span>车辆 ID</span><b>{{ selectedVehicle.id }}</b></div>
               </div>
               <div class="coordinate-block">
@@ -392,18 +415,22 @@
           </div>
         </a-card>
 
-        <BoxHistoryCurves v-if="metricHistoryTarget" :key="metricHistoryTarget.boxId" class="history-overlay" :box-id="metricHistoryTarget.boxId" :box-no="metricHistoryTarget.boxNo" :initial-metric="metricHistoryTarget.metric" :initial-days="metricHistoryTarget.days" :initial-custom-range="metricHistoryTarget.customRange" @track="openHistoryTrack" @close="metricHistoryTarget = undefined" />
+        <BoxHistoryCurves v-if="vehicleHistoryOpen && selectedVehicle?.vinCode" :key="selectedVehicle.vinCode"
+          class="history-overlay" :vehicle-vin="selectedVehicle.vinCode" :box-id="selectedVehicle.id"
+          :box-no="selectedVehicle.plateNumber || String(selectedVehicle.id)" initial-metric="battery"
+          :initial-days="1" @close="vehicleHistoryOpen = false" />
+        <BoxHistoryCurves v-if="metricHistoryTarget" :key="metricHistoryTarget.boxId" :big-device-no="metricHistoryTarget.bigDeviceNo" class="history-overlay" :box-id="metricHistoryTarget.boxId" :box-no="metricHistoryTarget.boxNo" :initial-metric="metricHistoryTarget.metric" :initial-days="metricHistoryTarget.days" :initial-custom-range="metricHistoryTarget.customRange" @track="openHistoryTrack" @close="metricHistoryTarget = undefined" />
 
         <section v-if="historyVisible" class="history-overlay">
-          <BoxHistoryToolbar v-model:days="historyRange" v-model:custom-range="historyCustomRange" :box-no="selectedBox?.containerNo || ''" view="track" :loading="historyLoading" @range-change="loadHistoryTrack" @refresh="loadHistoryTrack" @view-change="switchHistoryView" @close="closeHistoryTrack" />
+          <BoxHistoryToolbar :big-box="selectedBox?.big" v-model:days="historyRange" v-model:custom-range="historyCustomRange" :box-no="selectedBox?.containerNo || ''" view="track" :loading="historyLoading" @range-change="loadHistoryTrack" @refresh="loadHistoryTrack" @view-change="switchHistoryView" @close="closeHistoryTrack" />
           <div v-if="historyLoading" class="history-state"><a-spin tip="正在加载历史数据" /></div>
           <div v-else-if="historyError" class="history-state"><a-result status="error" title="轨迹加载失败" :subtitle="historyError"><template #extra><a-button @click="loadHistoryTrack">重试</a-button></template></a-result></div>
           <template v-else>
-          <div v-if="historyData" class="history-facts"><span>有效位置采集 <b>{{ historyData.summary.snapshotCount }}</b> 个点</span><span><b>{{ historyData.summary.uniquePointCount }}</b> 个收集点 · <b>{{ historyData.summary.visitCount }}</b> 次停靠</span><span v-if="historyData.from && historyData.to">{{ formatTrackTime(historyData.from) }} ～ {{ formatTrackTime(historyData.to) }}</span></div>
+          <div v-if="historyData" class="history-facts"><span>有效位置采集 <b>{{ historyData.summary.snapshotCount }}</b> 个点</span><span v-if="!selectedBox?.big"><b>{{ historyData.summary.uniquePointCount }}</b> 个收集点 · <b>{{ historyData.summary.visitCount }}</b> 次停靠</span><span v-if="historyData.from && historyData.to">{{ formatTrackTime(historyData.from) }} ～ {{ formatTrackTime(historyData.to) }}</span></div>
           <a-empty v-if="historyData && !historyData.track.length" class="history-state" :description="`${historyCustomRange ? '所选时段' : `近${historyRange}天`}暂无有效位置数据`" />
-          <div v-else class="history-layout">
+          <div v-else class="history-layout" :class="{ 'track-only': selectedBox?.big }">
             <div class="history-map-wrap"><div ref="historyMapRef" class="history-map"></div></div>
-            <aside class="history-visits">
+            <aside v-if="!selectedBox?.big" class="history-visits">
               <div class="history-visits-title">经过收集点</div>
               <a-empty v-if="!historyData?.pointVisits.length" description="该时段未识别到收集点停留" />
               <button v-for="(visit, index) in historyData?.pointVisits || []" :key="index" type="button" class="history-visit" @click="focusHistoryVisit(visit)">
@@ -470,7 +497,7 @@ import { useDevice } from '@/hooks'
 import { beijingDate, parseBeijingDateTime } from '@/utils/beijing-time'
 import { useAppStore, useUserStore } from '@/stores'
 import { type AMapInstance, type AMapMarker, type AMapMarkerCluster, type AMapMassMarks, loadAmapJsApi, loadAmapMarkerClusterer } from '@/utils/amap'
-import { daasAuth, collectorDaasFetch, collectorMapBoxesRequest, collectorMapPointsRequest, collectorMapTransportTasksRequest, collectorVehicleRuntimeRequest, collectorVehicleBasicInfoRequest, collectorVehicleTypesRequest, getHiddenBoxIds, saveSharedDaasToken } from '@/utils/daas'
+import { daasAuth, collectorDaasFetch, collectorMapBoxesRequest, collectorMapPointsRequest, collectorMapTransportTasksRequest, collectorVehicleRuntimeRequest, collectorVehicleBasicInfoRequest, collectorVehicleTypesRequest, loadDataVisibility, getHiddenBigBoxDeviceNos, getHiddenBoxIds, saveSharedDaasToken } from '@/utils/daas'
 import { getCachedBoxes, getCachedPoints, saveCachedBoxes, saveCachedPoints, subscribeBoxesUpdated, subscribePointsUpdated } from './sbg-store'
 import { createAiConversationId, formatBoxAnalysisSummary, type AiMapAction, type AiShortcutIntent, type AiOverflowDurationItem, type AiQueryContext, type AiReply, type AiTransportMetricRow, queryBoxMapAssistantStream } from './box-map-ai'
 
@@ -478,11 +505,13 @@ import BoxHistoryToolbar from './components/BoxHistoryToolbar.vue'
 import BoxHistoryIcon from './components/BoxHistoryIcon.vue'
 import { loadOfficialBoxTrack, type HistoryTrackPoint, type HistoryPointVisit, type HistoryTrackResponse } from './box-history-api'
 import type { BoxHistoryTimeRange, BoxHistoryMetric, BoxHistoryDays, BoxHistoryView } from './box-history-metrics'
+import VehicleBattery from './components/VehicleBattery.vue'
 import WeatherCard from './components/WeatherCard.vue'
 
 // 图表与弹窗只在打开时下载，避免 ECharts 进入地图首屏依赖。
 const BoxAnalysisCard = defineAsyncComponent(() => import('./components/BoxAnalysisCard.vue'))
 const BoxMetricCard = defineAsyncComponent(() => import('./components/BoxMetricCard.vue'))
+const BoxFillTrend = defineAsyncComponent(() => import('./components/BoxFillTrend.vue'))
 const BoxHistoryCurves = defineAsyncComponent(() => import('./components/BoxHistoryCurves.vue'))
 const BoxCreateTaskDialog = defineAsyncComponent(() => import('./components/BoxCreateTaskDialog.vue'))
 
@@ -495,6 +524,7 @@ const COLLECTOR_API_BASE_URL = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '
 interface GcjPoint { lng: number, lat: number }
 type MapTheme = 'normal' | 'light' | 'blue'
 interface Box {
+  big?: boolean
   id: number
   deviceNo: string
   containerNo: string
@@ -542,6 +572,7 @@ interface CurrentResidence { boxId: number, pointId: number, pointName: string, 
 interface AiRequestContext extends AiQueryContext {}
 type VehicleType = '小勾臂车' | '大勾臂车' | '小三轮'
 interface VehicleRuntime {
+  vinCode?: string | null
   id: number
   plateNumber: string
   longitude: number
@@ -653,7 +684,21 @@ const offlineOnly = ref(false)
 const lowBatteryOnly = ref(false)
 const transportingOnly = ref(false)
 const mapTheme = ref<MapTheme>('light')
-const boxes = ref<Box[]>(initialBoxes)
+const BOX_TYPES = ['小勾臂箱', '大勾臂箱'] as const
+type BoxType = typeof BOX_TYPES[number]
+function boxType(box: Box): BoxType { return box.big ? '大勾臂箱' : '小勾臂箱' }
+const enabledBoxTypes = ref<BoxType[]>([...BOX_TYPES])
+const smallBoxes = ref<Box[]>(initialBoxes)
+const bigBoxes = ref<Box[]>([])
+const displayedBigBoxes = computed(() => {
+  const hidden = getHiddenBigBoxDeviceNos()
+  return bigBoxes.value.filter(box => !hidden.has(box.deviceNo))
+})
+const boxes = computed(() => [...smallBoxes.value, ...displayedBigBoxes.value])
+const bigBoxesError = ref(false)
+// 负数只用于本页标记和选中状态，历史查询使用真实设备号。
+const bigMarkerIds = new Map<string, number>()
+let bigBoxesLoading = false
 const points = ref<CollectionPoint[]>([])
 const townshipFilter = ref('')
 const villageFilter = ref('')
@@ -687,9 +732,9 @@ const aiLoading = ref(false)
 let aiConversationId = createAiConversationId()
 let activeAiRequest: AbortController | undefined
 const aiMessagesRef = ref<HTMLElement>()
-const aiShortcuts = computed<Array<{ label: string, question: string, intent?: AiShortcutIntent }>>(() => selectedBox.value
+const aiShortcuts = computed<Array<{ label: string, question: string, intent?: AiShortcutIntent }>>(() => selectedBox.value && !selectedBox.value.big
   ? [
-      { label: `分析 ${selectedBox.value.containerNo} 号箱`, question: `分析 ${selectedBox.value.containerNo} 号箱当前状态、垃圾占比变化、停留时长和运输任务。`, intent: 'analyze_box' },
+      { label: `分析 ${selectedBox.value.containerNo} 号箱`, question: `分析 ${selectedBox.value.containerNo} 号箱当前状态、装载率变化、停留时长和运输任务。`, intent: 'analyze_box' },
       { label: '温度', question: `分析 ${selectedBox.value.containerNo} 号箱温度及近3天变化，展示温度曲线。`, intent: 'box_temperature' },
       { label: '电量', question: `分析 ${selectedBox.value.containerNo} 号箱电量及近3天变化，展示电量曲线。`, intent: 'box_battery' },
     ]
@@ -734,7 +779,7 @@ function aiResultText(message: AiMessage) {
   const lines = [displayAiAnswer(message)]
   if (reply.boxList?.items?.length) {
     lines.push(`箱体明细（共 ${reply.boxList.totalCount ?? reply.boxList.items.length} 个）：`)
-    reply.boxList.items.forEach(item => lines.push(`${item.townshipName || '未归属'}｜${item.villageName || '未归属'}｜${item.boxNo}号｜${item.pointName || '未匹配收集点'}｜满溢率 ${Math.round(item.fillLevel)}%`))
+    reply.boxList.items.forEach(item => lines.push(`${item.townshipName || '未归属'}｜${item.villageName || '未归属'}｜${item.boxNo}号｜${item.pointName || '未匹配收集点'}｜装载率 ${Math.round(item.fillLevel)}%`))
   }
   if (reply.residenceDuration?.items?.length) {
     lines.push(`停留时长降序${reply.residenceDuration.minDurationHours ? `（至少 ${reply.residenceDuration.minDurationHours} 小时）` : ''}（共 ${reply.residenceDuration.totalCount} 个）：`)
@@ -774,7 +819,7 @@ const vehicleRefreshMinutes = ref(readRefreshMinutes('vehicleMinutes', DEFAULT_V
 const refreshSettingsDraft = ref({ boxMinutes: boxRefreshMinutes.value, vehicleMinutes: vehicleRefreshMinutes.value })
 const vehicles = ref<VehicleRuntime[]>([])
 const vehicleTypeById = ref<Map<number, VehicleType>>(new Map())
-const enabledVehicleTypes = ref<VehicleType[]>([])
+const enabledVehicleTypes = ref<VehicleType[]>(['小勾臂车', '大勾臂车'])
 const currentResidence = ref<CurrentResidence>()
 const residenceLoading = ref(false)
 const residenceError = ref(false)
@@ -790,11 +835,11 @@ let historyAbort: AbortController | undefined
 const historyLoading = ref(false)
 const historyMapRef = ref<HTMLDivElement>()
 const historyData = ref<HistoryTrackResponse>()
-const metricHistoryTarget = shallowRef<{ boxId: number, boxNo: string, metric: BoxHistoryMetric, days: BoxHistoryDays, customRange?: BoxHistoryTimeRange }>()
+const metricHistoryTarget = shallowRef<{ bigDeviceNo?: string, boxId: number, boxNo: string, metric: BoxHistoryMetric, days: BoxHistoryDays, customRange?: BoxHistoryTimeRange }>()
 function openMetricHistory(metric: BoxHistoryMetric, days: BoxHistoryDays = 2, customRange?: BoxHistoryTimeRange) {
   if (!selectedBox.value) return
   if (historyVisible.value) closeHistoryTrack()
-  metricHistoryTarget.value = { boxId: selectedBox.value.id, boxNo: selectedBox.value.containerNo, metric, days, customRange }
+  metricHistoryTarget.value = { bigDeviceNo: selectedBox.value.big ? selectedBox.value.deviceNo : undefined, boxId: selectedBox.value.id, boxNo: selectedBox.value.containerNo, metric, days, customRange }
 }
 function switchHistoryView(view: BoxHistoryView) {
   if (view !== 'track') openMetricHistory(view, historyRange.value, historyCustomRange.value)
@@ -1138,7 +1183,7 @@ function isLowBattery(box: Box) { return box.voltage > 0 && box.voltage < 20 }
 
 const visibleBoxes = computed(() => {
   const hidden = getHiddenBoxIds()
-  return boxes.value.filter((box) => Number.isFinite(box.longitude) && Number.isFinite(box.latitude)
+  return boxes.value.filter((box) => enabledBoxTypes.value.includes(boxType(box)) && validBoxPosition(box)
     && !hidden.has(box.id)
     && (!overflowOnly.value || box.mapStatus === 'FULL')
     && (!highTemperatureOnly.value || isHighTemperature(box))
@@ -1164,10 +1209,17 @@ const visibleVehicles = computed(() => vehicles.value.filter((vehicle) => {
 }))
 const overflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'FULL').length)
 const nearOverflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'NEAR').length)
+function validBoxPosition(box: Box) {
+  return Number.isFinite(box.longitude) && Number.isFinite(box.latitude)
+    && Math.abs(box.longitude) <= 180 && Math.abs(box.latitude) <= 90 && (box.longitude !== 0 || box.latitude !== 0)
+}
+function locateLabel(box: Box) {
+  return box.big ? `${box.containerNo} · ${box.deviceNo}` : box.containerNo.trim()
+}
 const matchedBoxes = computed<Set<Box> | null>(() => {
   const query = keyword.value.trim().toLowerCase()
   if (!query) return null
-  return new Set(boxes.value.filter((box) => box.containerNo.toLowerCase().includes(query) || box.containerName.toLowerCase().includes(query)))
+  return new Set(boxes.value.filter((box) => locateLabel(box).toLowerCase().includes(query) || box.containerName?.toLowerCase().includes(query)))
 })
 const matchedVehicles = computed(() => {
   const query = keyword.value.trim().toUpperCase()
@@ -1183,7 +1235,7 @@ function getLocateSuggestions() {
   const query = keyword.value.trim().toUpperCase()
   if (!query) return []
   const values = new Set([
-    ...[...(matchedBoxes.value || [])].map(box => box.containerNo.trim()),
+    ...[...(matchedBoxes.value || [])].map(locateLabel),
     ...matchedVehicles.value.map(vehicle => vehicle.plateNumber.trim()),
   ])
   return [...values].filter(Boolean).sort((a, b) => {
@@ -1234,11 +1286,12 @@ function toGcj(lng: number, lat: number): GcjPoint {
 
 function markerTone(box: Box) { return box.mapStatus === 'FULL' ? 'overflow' : box.mapStatus === 'NEAR' ? 'warning' : '' }
 function isNewBox(box: Box) { return box.mapStatus !== 'FULL' && newBoxIds.value.has(box.id) }
-function markerClass(box: Box) {
+function markerClass(box: Box, selected: boolean) {
   const classes = ['box-map-marker', markerTone(box)]
+  if (box.big) classes.push('big')
   if (isNewBox(box)) classes.push('new')
   if (hasTransportTask(box)) classes.push('transporting')
-  if (box === selectedBox.value) classes.push('selected')
+  if (selected) classes.push('selected')
   if (matchedBoxes.value?.has(box)) classes.push('matched')
   return classes.filter(Boolean).join(' ')
 }
@@ -1335,7 +1388,7 @@ async function loadHistoryTrack() {
   historyError.value = ''
   historyData.value = undefined
   try {
-    const result = await loadOfficialBoxTrack(box.id, historyRange.value, historyCustomRange.value, abort.signal)
+    const result = await loadOfficialBoxTrack(box.id, historyRange.value, historyCustomRange.value, abort.signal, box.big ? box.deviceNo : undefined)
     if (version !== historyRequestVersion || !historyVisible.value) return
     historyData.value = result
     historyLoading.value = false
@@ -1391,9 +1444,13 @@ function escapeHtml(value: string | number) {
 
 const BOX_LABEL_ZOOM = 11
 type MassBoxPoint = { lnglat: [number, number], style: number, box: Box }
-function massPointStyle(box: Box) { return box.mapStatus === 'FULL' ? 2 : box.mapStatus === 'NEAR' ? 1 : 0 }
-function makeMassPointIcon(color: string) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="${color}" stroke="#fff" stroke-width="2"/></svg>`
+function massPointStyle(box: Box) {
+  if (box.big) return box.mapStatus === 'FULL' ? 4 : 3
+  return box.mapStatus === 'FULL' ? 2 : box.mapStatus === 'NEAR' ? 1 : 0
+}
+function makeMassPointIcon(color: string, big = false) {
+  const shape = big ? 'rect x="1" y="2" width="12" height="10" rx="2"' : 'circle cx="7" cy="7" r="5"'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><${shape} fill="${color}" stroke="#fff" stroke-width="2"/></svg>`
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`
 }
 function createMassPointStyles() {
@@ -1401,6 +1458,8 @@ function createMassPointStyles() {
     { url: makeMassPointIcon('#165dff'), anchor: new amap!.Pixel(7, 7), size: new amap!.Size(14, 14), zIndex: 10 },
     { url: makeMassPointIcon('#ff7d00'), anchor: new amap!.Pixel(7, 7), size: new amap!.Size(14, 14), zIndex: 20 },
     { url: makeMassPointIcon('#f53f3f'), anchor: new amap!.Pixel(7, 7), size: new amap!.Size(14, 14), zIndex: 30 },
+    { url: makeMassPointIcon('#008c87', true), anchor: new amap!.Pixel(8, 8), size: new amap!.Size(16, 16), zIndex: 35 },
+    { url: makeMassPointIcon('#f53f3f', true), anchor: new amap!.Pixel(8, 8), size: new amap!.Size(16, 16), zIndex: 40 },
   ]
 }
 function shouldShowBoxLabels() { return (map?.getZoom() ?? 0) >= BOX_LABEL_ZOOM }
@@ -1499,6 +1558,8 @@ function vehicleDriverName(vehicle: VehicleRuntime, info?: VehicleBasicInfo) {
   return ''
 }
 const selectedVehicleId = ref<number>()
+const vehicleHistoryOpen = ref(false)
+watch(selectedVehicleId, () => { vehicleHistoryOpen.value = false })
 const selectedVehicle = computed(() => visibleVehicles.value.find(vehicle => vehicle.id === selectedVehicleId.value))
 const selectedVehicleLocation = ref('')
 const selectedVehicleBasicInfo = shallowRef<VehicleBasicInfo>()
@@ -1662,10 +1723,19 @@ function drawVehicleMarkers() {
     })
   }
 }
-function createBoxMarker(box: Box, index: number, selected = false) {
+function createBoxMarker(box: Box, index: number) {
+  const selected = selectedBox.value?.id === box.id
   const point = getGcjPoint(box)
   const newBadge = isNewBox(box) ? '<span class="box-marker-new-badge">新</span>' : ''
-  const marker = new amap!.Marker({ position: [point.lng, point.lat], offset: new amap!.Pixel(-18, -34), content: `<div class="${markerClass(box)}${selected ? ' selected' : ''}">${escapeHtml(box.containerNo)}${newBadge}</div>`, title: box.containerName, zIndex: selected ? 1000 : 10 + index })
+  const marker = new amap!.Marker({
+    position: [point.lng, point.lat],
+    anchor: box.big ? 'top-center' : 'top-left',
+    offset: new amap!.Pixel(box.big ? 0 : -18, -34),
+    content: `<div class="${markerClass(box, selected)}">${escapeHtml(box.containerNo)}${newBadge}</div>`,
+    title: box.containerName,
+    // 高德独立控制每个 Marker 的层级，内部元素的 CSS 无法跨标记置顶。
+    zIndex: selected ? Math.max(2000, 10 + visibleBoxes.value.length) : 10 + index,
+  })
   marker.on('click', () => selectBox(box))
   marker.setMap(map!)
   return marker
@@ -1689,7 +1759,7 @@ function drawMarkers(fit = true) {
     })
     massMarks.setMap(map)
     // Canvas 点位下只保留一个普通 Marker 给已选箱体显示箱号，避免恢复全量 DOM。
-    if (selectedBox.value && visibleBoxes.value.includes(selectedBox.value)) selectedMassMarker = createBoxMarker(selectedBox.value, 0, true)
+    if (selectedBox.value && visibleBoxes.value.includes(selectedBox.value)) selectedMassMarker = createBoxMarker(selectedBox.value, 0)
   }
   if (fit && markers.length) map.setFitView(markers, false, [60, 60, 60, 360])
   // 辅助数据晚返回或状态变化时保留正在查看的详情；主动筛选和隐藏操作仍可关闭。
@@ -1720,7 +1790,7 @@ function hasMatchedArea(box: Box) {
 }
 async function loadCurrentResidence(box: Box, requestVersion: number) {
   // 仅由用户点击箱体触发；页面加载、手动刷新和定时刷新均不会调用此接口。
-  if (!hasMatchedArea(box)) return
+  if (box.big || !hasMatchedArea(box)) return
   const area = boxAreas.get(box.id)!
   const cacheKey = `${box.id}:${area.pointName}`
   const cached = residenceCache.get(cacheKey)
@@ -1765,13 +1835,13 @@ async function focusMatchedTarget(event?: KeyboardEvent) {
   const vehicles = matchedVehicles.value
   const query = keyword.value.trim().toUpperCase()
   if (!query) return
-  const exactBoxes = boxes.filter((box) => box.containerNo.trim().toUpperCase() === query)
+  const exactBoxes = boxes.filter((box) => box.containerNo.trim().toUpperCase() === query || locateLabel(box).toUpperCase() === query || (box.big && box.deviceNo.toUpperCase() === query))
   const exactVehicles = vehicles.filter((vehicle) => vehicle.plateNumber.trim().toUpperCase() === query)
   const exactCount = exactBoxes.length + exactVehicles.length
   const targetBox = exactCount === 1 ? exactBoxes[0] : boxes.length + vehicles.length === 1 ? boxes[0] : undefined
   const targetVehicle = exactCount === 1 ? exactVehicles[0] : boxes.length + vehicles.length === 1 ? vehicles[0] : undefined
   if (targetBox) {
-    if (!Number.isFinite(targetBox.longitude) || !Number.isFinite(targetBox.latitude)) {
+    if (!validBoxPosition(targetBox)) {
       Message.info('该箱体暂无有效定位')
       return
     }
@@ -1781,6 +1851,9 @@ async function focusMatchedTarget(event?: KeyboardEvent) {
     }
     // 全局定位只解除与目标冲突的条件，保留仍然符合目标的筛选。
     const changed: string[] = []
+    if (!enabledBoxTypes.value.includes(boxType(targetBox))) {
+      enabledBoxTypes.value = [...enabledBoxTypes.value, boxType(targetBox)]
+    }
     if (!matchTownship(targetBox)) {
       townshipFilter.value = ''
       villageFilter.value = ''
@@ -1834,12 +1907,15 @@ async function focusMatchedTarget(event?: KeyboardEvent) {
 function statusText(box: Box) { return box.mapStatus === 'FULL' ? '满溢' : box.mapStatus === 'NEAR' ? '接近满溢' : '正常' }
 function statusColor(box: Box) { return box.mapStatus === 'FULL' ? 'red' : box.mapStatus === 'NEAR' ? 'orange' : 'green' }
 function fillLevelPercent(box: Box) { return Math.min(100, Math.max(0, box.fillLevel)) }
-function formatFillLevel(box: Box) { return Math.round(box.fillLevel) }
+function hasFillLevel(box: Box) { return Number.isFinite(box.fillLevel) && box.fillLevel >= 0 && box.fillLevel <= 100 }
+function formatFillLevel(box: Box) { return hasFillLevel(box) ? `${Math.round(box.fillLevel)}%` : '暂无数据' }
 function locationUrl() {
   const box = selectedBox.value
-  if (!box) return ''
-  const point = getGcjPoint(box)
-  return `https://uri.amap.com/marker?position=${point.lng.toFixed(6)},${point.lat.toFixed(6)}&name=${encodeURIComponent(box.containerName)}&coordinate=gaode&callnative=1`
+  const vehicle = selectedVehicle.value
+  const point = box ? getGcjPoint(box) : vehicle ? vehiclePoint(vehicle) : undefined
+  if (!point) return ''
+  const name = box?.containerName || vehicle?.plateNumber || String(vehicle?.id ?? '')
+  return `https://uri.amap.com/marker?position=${point.lng.toFixed(6)},${point.lat.toFixed(6)}&name=${encodeURIComponent(name)}&coordinate=gaode&callnative=1`
 }
 async function copyLocationLink() {
   const url = locationUrl(); if (!url) return
@@ -1850,20 +1926,52 @@ function importBoxes() {
   try {
     const list = JSON.parse(importText.value)?.data?.list
     if (!Array.isArray(list)) throw new Error()
-    boxes.value = list as Box[]; gcjPoints = new WeakMap<Box, GcjPoint>(); selectedBox.value = undefined; importText.value = ''
+    smallBoxes.value = list as Box[]; gcjPoints = new WeakMap<Box, GcjPoint>(); selectedBox.value = undefined; importText.value = ''
     if (points.value.length) assignBoxAreas(boxes.value, points.value)
     Message.success(`已导入 ${list.length} 个箱体`)
     return true
   } catch { Message.error('JSON 格式不正确：需要包含 data.list 数组'); return false }
 }
 
+watch(enabledBoxTypes, () => {
+  if (selectedBox.value && !enabledBoxTypes.value.includes(boxType(selectedBox.value))) selectedBox.value = undefined
+  drawMarkers(false)
+}, { deep: true })
 watch(keyword, () => drawMarkers(false))
 watch([overflowOnly, highTemperatureOnly, offlineOnly, lowBatteryOnly, transportingOnly, townshipFilter, villageFilter], () => drawMarkers())
 // 刷新箱体列表时仅重绘标记，保留用户当前的中心点和缩放比例。
+// 重新显示时，服务端上次返回的地图列表可能不含该设备。
+watch(getHiddenBigBoxDeviceNos, (current, previous) => {
+  if ([...previous].some(no => !current.has(no) && !bigBoxes.value.some(box => box.deviceNo === no))) {
+    void loadBigBoxes()
+  }
+})
+watch(displayedBigBoxes, () => {
+  assignBoxAreas(boxes.value, points.value)
+  if (selectedBox.value?.big) syncSelectedBox(boxes.value)
+})
 watch([boxes, points, transportTasksByBoxNo, () => [...getHiddenBoxIds()]], () => drawMarkers(false))
 watch([vehicles, enabledVehicleTypes, vehicleTypeById], () => drawVehicleMarkers(), { deep: true })
 watch(mapTheme, (theme) => map?.setMapStyle(`amap://styles/${theme}`))
 watch(aiLayout, () => { void resizeMapAfterLayout() })
+async function loadBigBoxes() {
+  if (bigBoxesLoading) return
+  bigBoxesLoading = true
+  try {
+    const visibility = loadDataVisibility(60_000).catch(() => undefined)
+    const response = await collectorDaasFetch('/api/collector/box-map/big-boxes', { timeoutMs: 28000, maxAttempts: 1 })
+    const list = await response.json() as Box[]
+    await visibility
+    if (disposed) return
+    bigBoxes.value = list.map(box => {
+      if (!bigMarkerIds.has(box.deviceNo)) bigMarkerIds.set(box.deviceNo, -1 - bigMarkerIds.size)
+      return { ...box, big: true, id: bigMarkerIds.get(box.deviceNo)!, containerNo: box.containerNo || box.deviceNo }
+    })
+    bigBoxesError.value = false
+  } catch {
+    bigBoxesError.value = true
+  } finally { bigBoxesLoading = false }
+}
 async function loadFromCloud(silent = false) {
   // 手动刷新与定时刷新重叠时复用正在进行的请求，避免短时间重复请求。
   if (cloudLoading.value) return
@@ -1872,18 +1980,19 @@ async function loadFromCloud(silent = false) {
   void loadCollectionPoints(silent)
   void loadTransportTasks(silent)
   void loadNewBoxIds()
+  void loadBigBoxes()
   try {
     const boxList = await collectorMapBoxesRequest<Box[]>()
     if (!Array.isArray(boxList)) throw new Error('箱体数据格式不正确')
     // 先分配箱体归属，再赋值 boxes（避免渲染时 boxAreas 为空导致筛选选项缓存为空）
-    assignBoxAreas(boxList, points.value)
+    assignBoxAreas([...boxList, ...displayedBigBoxes.value], points.value)
     residenceCache.clear()
     residenceNow.value = Date.now()
-    boxes.value = boxList
+    smallBoxes.value = boxList
     gcjPoints = new WeakMap<Box, GcjPoint>()
-    syncSelectedBox(boxList)
+    syncSelectedBox(boxes.value)
     saveCachedBoxes(boxList)
-    if (!silent) Message.success(`已从云端更新 ${boxList.length} 个箱体`)
+    if (!silent) Message.success(`已从云端更新 ${boxList.length} 个小勾臂箱`)
   } catch (error) {
     if (!silent) Message.warning(`云端数据加载失败：${error instanceof Error ? error.message : '网络异常'}`)
   } finally { cloudLoading.value = false }
@@ -2008,20 +2117,20 @@ onMounted(async () => {
   const cachedBoxes = getCachedBoxes<Box>()
   const cachedPoints = getCachedPoints<CollectionPoint>()
   if (cachedBoxes.length || cachedPoints.length) {
-    if (cachedBoxes.length && cachedBoxes.every(box => box.mapStatus)) boxes.value = cachedBoxes
+    if (cachedBoxes.length && cachedBoxes.every(box => box.mapStatus)) smallBoxes.value = cachedBoxes
     if (cachedPoints.length) { points.value = cachedPoints; assignBoxAreas(boxes.value, points.value) }
   }
   // 其它页面更新数据时，本页同步刷新
   offBoxes = subscribeBoxesUpdated((list) => {
     // 写入共享缓存时也会收到自身广播；同一批数据交给 boxes watcher 统一重绘。
-    if (list === toRaw(boxes.value)) return
+    if (list === toRaw(smallBoxes.value)) return
     if (Array.isArray(list) && list.length) {
       // 其他页面共享的是设备原始数据，缺少地图确认状态时重新请求。
       if (!(list as Box[]).every(box => box.mapStatus)) {
         void loadFromCloud(true)
         return
       }
-      boxes.value = list as Box[]
+      smallBoxes.value = list as Box[]
       gcjPoints = new WeakMap<Box, GcjPoint>()
       if (points.value.length) assignBoxAreas(boxes.value, points.value)
       syncSelectedBox(boxes.value)
@@ -2103,7 +2212,10 @@ onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints
 .map-fullscreen-btn { height: 32px; border-radius: 4px; background: var(--color-bg-2); box-shadow: 0 3px 10px rgb(0 0 0 / 10%); color: var(--color-text-2); }.map-fullscreen-btn.active { color: rgb(var(--primary-6)); border-color: #165dff; }
 .map-stat { min-width: 82px; padding: 7px 8px; border-radius: 4px; background: var(--color-bg-2); box-shadow: 0 3px 10px rgb(0 0 0 / 10%); color: var(--color-text-2); font-size: 12px; white-space: nowrap; }
 .map-stat b { display: block; color: rgb(var(--primary-6)); font-size: 20px; line-height: 25px; }.map-stat.danger b { color: rgb(var(--danger-6)); }.map-stat.warning b { color: rgb(var(--warning-6)); }
-.vehicle-legend { position: absolute; z-index: 1; bottom: 16px; left: 50%; display: flex; align-items: center; max-width: calc(100% - 48px); padding: 8px 12px; overflow-x: auto; border-radius: 6px; background: var(--color-bg-2); box-shadow: 0 3px 10px rgb(0 0 0 / 10%); transform: translateX(-50%); }.vehicle-legend :deep(.arco-checkbox-group) { display: flex; flex: 0 0 auto; gap: 12px; }.vehicle-legend :deep(.arco-checkbox) { margin: 0; color: var(--color-text-2); font-size: 12px; white-space: nowrap; }.vehicle-legend-dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; background: #165dff; }.vehicle-legend-dot.large { background: #722ed1; }.vehicle-legend-dot.tricycle { background: #00b42a; }
+.history-layout.track-only { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.vehicle-legend-dot.big-box { width: 11px; border-radius: 2px; background: #008c87; }
+.box-map-page :deep(.box-map-marker.big) { background: #008c87; white-space: nowrap; }
+.vehicle-legend { gap: 12px; position: absolute; z-index: 1; bottom: 16px; left: 50%; display: flex; align-items: center; max-width: calc(100% - 48px); padding: 8px 12px; overflow-x: auto; border-radius: 6px; background: var(--color-bg-2); box-shadow: 0 3px 10px rgb(0 0 0 / 10%); transform: translateX(-50%); }.vehicle-legend :deep(.arco-checkbox-group) { display: flex; flex: 0 0 auto; gap: 12px; }.vehicle-legend :deep(.arco-checkbox) { margin: 0; color: var(--color-text-2); font-size: 12px; white-space: nowrap; }.vehicle-legend-dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; background: #165dff; }.vehicle-legend-dot.large { background: #722ed1; }.vehicle-legend-dot.tricycle { background: #00b42a; }
 .map-error { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: rgb(var(--danger-6)); background: var(--color-bg-1); }
 .detail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }.box-no, .section-label { color: var(--color-text-3); font-size: 12px; }.box-detail-actions { display: flex; gap: 4px; margin-left: auto; }.create-task-action { min-width: 30px; box-shadow: 0 2px 6px rgba(255, 125, 0, .28); } .create-task-action :deep(svg) { font-size: 18px; } .report-time { flex-basis: 100%; overflow: hidden; color: var(--color-text-3); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .detail-card :deep(.arco-card-header) { align-items: center; }.detail-close-btn { color: var(--color-text-3); }.detail-close-btn:hover { color: var(--color-text-1); }
@@ -2197,12 +2309,11 @@ onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints
 .box-map-page :global(.vehicle-map-marker.compact) { position: relative; }
 .box-map-page :global(.vehicle-map-marker.compact i) { position: absolute; top: -4px; right: -4px; }
 
-.vehicle-detail-card .detail-title { min-width: 0; flex: 1; flex-wrap: wrap; gap: 2px 8px; }
+.vehicle-detail-card .detail-title { min-width: 0; flex: 1; }
 .vehicle-detail-card .detail-title h2 { font-size: 24px; overflow-wrap: anywhere; }
-.vehicle-detail-card .detail-close-btn { flex-shrink: 0; }
-.vehicle-location-summary { padding-top: 0; }
-.vehicle-location-summary b { overflow-wrap: anywhere; line-height: 22px; }
-.vehicle-detail-grid { margin-bottom: 16px; }
+.vehicle-detail-card .box-no, .vehicle-detail-card .detail-close-btn { flex-shrink: 0; }
+.vehicle-detail-card .location-summary { padding-top: 0; overflow-wrap: anywhere; }
+.vehicle-detail-card .location-summary b + span { margin-top: 8px; }
 .vehicle-orders { margin-bottom: 12px; }
 .vehicle-order-list { display: grid; gap: 10px; overscroll-behavior: contain; }
 .vehicle-order { min-width: 0; padding: 10px; border: 1px solid var(--color-primary-light-3); border-radius: 6px; background: var(--color-primary-light-1); }

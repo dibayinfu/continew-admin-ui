@@ -35,6 +35,7 @@ for (const days of [1, 2, 3, 7]) {
 
 const historyRequests = []
 context.collectorDaasFetch = async (path) => {
+  if (path.includes('deviceNo=')) assert.ok(path.startsWith('/api/collector/box-map/big-boxes/history?'))
   historyRequests.push(new URL(path, 'https://prototype.test').searchParams)
   return { json: async () => ({
     startTime: '2026-11-01 10:30:45',
@@ -66,6 +67,11 @@ assert.equal(track.track.length, 1)
 assert.equal(track.pointVisits[0].arrivalTime, valid.from)
 assert.equal(track.pointVisits[0].stayMinutes, 3)
 
+await context.loadOfficialBoxMetric(-1, 'fillLevel', 2, valid, undefined, 'Y21935')
+assert.equal(historyRequests.at(-1).toString(), 'deviceNo=Y21935&days=3&view=fillLevel')
+await context.loadOfficialBoxTrack(-1, 2, valid, undefined, 'Y21935')
+assert.equal(historyRequests.at(-1).toString(), 'deviceNo=Y21935&days=3&view=track')
+
 // 工具栏仅在合法时间提交后请求查询；回到相同快捷天数也必须清除自定义条件。
 const events = [], warnings = []
 context.Date = class extends Date {
@@ -80,6 +86,15 @@ Object.assign(context, {
 })
 const toolbar = read('../src/views/sanitation/components/BoxHistoryToolbar.vue').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
 vm.runInContext(transpile(toolbar), context)
+assert.equal(vm.runInContext('views.value.length', context), 4)
+const bigContext = vm.createContext({
+  computed, ref, watch, METRIC_LABELS: vm.runInContext('METRIC_LABELS', context), defineEmits: () => () => {},
+  defineProps: () => ({ bigBox: true, boxNo: 'DGB-002', view: 'fillLevel', days: 2, loading: false }),
+})
+vm.runInContext(transpile(toolbar), bigContext)
+assert.equal(vm.runInContext('views.value.map(item => item.value).join(",")', bigContext), 'fillLevel,track')
+assert.equal(vm.runInContext('views.value[0].label', bigContext), '装载率')
+assert.equal(vm.runInContext('title.value', bigContext), '装载率曲线')
 context.changeDays('custom')
 assert.equal(events.length, 0)
 assert.equal(vm.runInContext('draftRange.value[0].slice(11)', context), '00:00')
@@ -111,3 +126,59 @@ context.changeDays(2)
 assert.deepEqual(events.slice(2).map(event => event[0]), ['update:customRange', 'update:days', 'range-change'])
 assert.equal(events[2][1], undefined)
 console.log('Box history minute ranges and toolbar transitions passed')
+
+// 大箱只上报位置时，装载率留空；恢复供电后的 0% 仍为有效读数。
+const curves = read('../src/views/sanitation/components/BoxHistoryCurves.vue').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
+const chart = vm.createContext({
+  Date, Intl, computed, ref, shallowRef: ref, watch, onMounted() {}, onBeforeUnmount() {},
+  defineProps: () => ({ bigDeviceNo: 'Y21935', initialMetric: 'fillLevel' }),
+  defineEmits: () => () => {}, useAppStore: () => ({}),
+})
+vm.runInContext(transpile(read('../src/utils/beijing-time.ts')), chart)
+vm.runInContext(transpile(read('../src/views/sanitation/box-history-metrics.ts')), chart)
+vm.runInContext(transpile(curves.slice(curves.indexOf('const props ='))), chart)
+vm.runInContext(`history.value = {
+  from: '2026-11-02 09:00:00', to: '2026-11-02 12:00:00',
+  samples: [
+    { time: '2026-11-02 09:00:00', fillLevel: 65 },
+    { time: '2026-11-02 09:05:00', fillLevel: null },
+    { time: '2026-11-02 09:10:00', fillLevel: 0 },
+    { time: '2026-11-02 11:30:00', fillLevel: 12 },
+  ],
+}`, chart)
+const series = vm.runInContext('option.value.series', chart)
+assert.deepEqual(Array.from(series[0].data, row => row.value[1]), [65, null, 0, null, 12])
+assert.equal(series[0].connectNulls, false)
+assert.equal(series[1].data.length, 0)
+console.log('Big box position-only reports and reporting gaps passed')
+
+const trend = read('../src/views/sanitation/components/BoxFillTrend.vue').split('<script setup lang="ts">')[1].split('</script>')[0]
+for (const bigDeviceNo of [undefined, 'Y22094']) {
+  let cleanup
+  const preview = vm.createContext({
+    Date: context.Date, Intl, computed, ref, shallowRef: ref, AbortController,
+    window: { clearTimeout() {}, setTimeout() {} },
+    defineProps: () => ({ boxId: 48, bigDeviceNo }), useAppStore: () => ({}),
+    onMounted() {}, onBeforeUnmount(fn) { cleanup = fn },
+    collectorDaasFetch: async path => {
+      assert.ok(path.endsWith((bigDeviceNo ? 'big-boxes/history?deviceNo=Y22094' : 'history?boxId=48') + '&days=1&view=fillLevel'))
+      return { json: async () => ({
+        startTime: '2026-11-03 10:30:45', endTime: '2026-11-04 10:30:45',
+        garbagePercentages: [ [-7201, 30], [-7200, 0], [-6000, -1], [-4000, 80], [0, 90], [1, 95] ]
+          .map(([offset, value]) => ({ time: new Date(now + offset * 1000).toISOString(), value })),
+      }) }
+    }, URLSearchParams,
+  })
+  for (const file of ['utils/beijing-time', 'views/sanitation/box-history-metrics', 'views/sanitation/box-history-api']) {
+    vm.runInContext(transpile(read('../src/' + file + '.ts')), preview)
+  }
+  vm.runInContext(transpile(trend.slice(trend.indexOf('const props ='))), preview)
+  await vm.runInContext('load()', preview)
+  const config = vm.runInContext('option.value', preview)
+  assert.equal(config.xAxis.max, now)
+  assert.equal(config.xAxis.min, now - 7200000)
+  assert.deepEqual(Array.from(config.series[0].data, row => row.value[1]), [0, null, 80, null, 90])
+  cleanup()
+  assert.ok(vm.runInContext('controller.signal.aborted', preview))
+}
+console.log('Two-hour fill previews, time boundaries and cancellation passed')

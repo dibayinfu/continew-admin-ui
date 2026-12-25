@@ -79,13 +79,13 @@ try {
 let rejectSave
 const messages = []
 globalThis.visibilityPage = {
-  computed, ref, onBeforeUnmount() {}, onMounted() {}, defineOptions() {},
+  computed, ref, watch() {}, onBeforeUnmount() {}, onMounted() {}, defineOptions() {},
   Message: { success: text => messages.push(text), error: text => messages.push(text) },
   daasAuth: { token: '' }, getHiddenBoxIds: () => new Set([375]), getHiddenPointIds: () => new Set([65]),
   saveDataVisibility: () => new Promise((resolve, reject) => { rejectSave = reject }),
 }
 const pageSource = readFileSync(new URL('../src/views/sanitation/data-hidden-config.vue', import.meta.url), 'utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
-const page = await compile(`const { computed, ref, onBeforeUnmount, onMounted, defineOptions, Message, daasAuth, getHiddenBoxIds, getHiddenPointIds, saveDataVisibility } = globalThis.visibilityPage;\n${pageSource.replace(/import[\s\S]*?from\s+['"][^'"]+['"]\s*/g, '').replaceAll('import.meta.env.VITE_COLLECTOR_API_BASE_URL', "''")}\nexport { toggleBox, hiddenBoxIds, hiddenPointIds, saving, showAllBoxes };`)
+const page = await compile(`const { computed, ref, watch, onBeforeUnmount, onMounted, defineOptions, Message, daasAuth, getHiddenBoxIds, getHiddenPointIds, saveDataVisibility } = globalThis.visibilityPage;\n${pageSource.replace(/import[\s\S]*?from\s+['"][^'"]+['"]\s*/g, '').replaceAll('import.meta.env.VITE_COLLECTOR_API_BASE_URL', "''")}\nexport { toggleBox, hiddenBoxIds, hiddenPointIds, saving, showAllBoxes };`)
 page.toggleBox(375, true)
 assert.equal(page.saving.value, true)
 assert.equal(page.hiddenBoxIds.value.has(375), false)
@@ -98,3 +98,23 @@ assert.equal(page.hiddenBoxIds.value.has(375), true, 'failed save rolls back the
 assert.deepEqual([...page.hiddenPointIds.value], [65])
 assert.deepEqual(messages, ['HTTP 500'])
 console.log('Visibility regression checks passed: reactive map updates, stale reads, errors, timeout, rollback')
+
+// 同号大箱的开关按设备号独立保存，不得重写小箱和收集点。
+const before = [Array.from(auth.getHiddenBoxIds()), Array.from(auth.getHiddenPointIds())]
+const bigHidden = computed(() => auth.getHiddenBigBoxDeviceNos().has('Y22087'))
+globalThis.fetch = async (url, options) => {
+  assert.ok(url.endsWith('/data-visibility/big-boxes'))
+  assert.deepEqual(JSON.parse(options.body), { deviceNos: ['Y22087'], hidden: true })
+  return Response.json(['Y22087'])
+}
+await auth.saveBigBoxVisibility(['Y22087'], true)
+assert.equal(bigHidden.value, true)
+assert.equal(auth.getHiddenBigBoxDeviceNos().has('Y21935'), false)
+assert.deepEqual([Array.from(auth.getHiddenBoxIds()), Array.from(auth.getHiddenPointIds())], before)
+globalThis.fetch = async () => new Response(null, { status: 500 })
+await assert.rejects(auth.saveBigBoxVisibility(['Y22087'], false))
+assert.equal(bigHidden.value, true)
+storage.set('sbg-monitor:hidden-big-box-devices', '[]')
+storageChanged({ key: 'sbg-monitor:hidden-big-box-devices' })
+assert.equal(bigHidden.value, false)
+console.log('Big box visibility isolation and cross-tab sync passed')

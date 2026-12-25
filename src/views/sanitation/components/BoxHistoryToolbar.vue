@@ -1,11 +1,11 @@
 <template>
   <div class="box-history-controls">
     <header class="box-history-header">
-      <div class="box-history-title"><span>箱体编号</span><h2>{{ boxNo }}</h2><b>{{ title }}</b></div>
+      <div class="box-history-title"><span>{{ vehicle ? '车牌号' : '箱体编号' }}</span><h2>{{ boxNo }}</h2><b>{{ title }}</b></div>
       <a-button type="text" size="large" class="box-history-close" :aria-label="`关闭${title}`" @click="emit('close')"><template #icon><icon-close /></template></a-button>
     </header>
     <div class="box-history-toolbar">
-      <a-radio-group class="history-view-switch" :model-value="view" type="button" size="small" aria-label="图形类型" @change="changeView">
+      <a-radio-group v-if="!vehicle" class="history-view-switch" :model-value="view" type="button" size="small" aria-label="图形类型" @change="changeView">
         <a-radio v-for="item in views" :key="item.value" :value="item.value">{{ item.label }}</a-radio>
       </a-radio-group>
       <a-radio-group class="history-day-switch" :model-value="customMode ? 'custom' : days" type="button" size="small" aria-label="历史时间范围" @change="changeDays">
@@ -29,7 +29,7 @@ import { computed, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { beijingDate, beijingDateTime } from '@/utils/beijing-time'
 import { HISTORY_DAY_OPTIONS, METRIC_LABELS, historyTimeRange, validateHistoryTimeRange, type BoxHistoryTimeRange, type BoxHistoryDays, type BoxHistoryView } from '../box-history-metrics'
-const props = defineProps<{ boxNo: string, view: BoxHistoryView, days: BoxHistoryDays, loading: boolean, customRange?: BoxHistoryTimeRange }>()
+const props = defineProps<{ vehicle?: boolean, bigBox?: boolean, boxNo: string, view: BoxHistoryView, days: BoxHistoryDays, loading: boolean, customRange?: BoxHistoryTimeRange }>()
 const emit = defineEmits<{
   (event: 'update:days', days: BoxHistoryDays): void
   (event: 'update:customRange', range: BoxHistoryTimeRange | undefined): void
@@ -38,7 +38,10 @@ const emit = defineEmits<{
   (event: 'refresh'): void
   (event: 'close'): void
 }>()
-const views: Array<{ value: BoxHistoryView, label: string }> = [{ value: 'fillLevel', label: '垃圾占比' }, { value: 'temperature', label: '温度' }, { value: 'battery', label: '电量' }, { value: 'track', label: '轨迹' }]
+const allViews: Array<{ value: BoxHistoryView, label: string }> = [{ value: 'fillLevel', label: METRIC_LABELS.fillLevel }, { value: 'temperature', label: '温度' }, { value: 'battery', label: '电量' }, { value: 'track', label: '轨迹' }]
+const views = computed(() => props.bigBox
+  ? allViews.filter(item => ['fillLevel', 'track'].includes(item.value))
+  : allViews)
 const title = computed(() => props.view === 'track' ? '历史轨迹' : `${METRIC_LABELS[props.view]}曲线`)
 const customMode = ref(!!props.customRange)
 const draftRange = ref<string[]>([])
@@ -94,7 +97,7 @@ function changeDays(value: string | number | boolean) {
   emit('range-change')
 }
 function changeView(value: string | number | boolean) {
-  if (views.some(item => item.value === value) && value !== props.view) emit('view-change', value as BoxHistoryView)
+  if (views.value.some(item => item.value === value) && value !== props.view) emit('view-change', value as BoxHistoryView)
 }
 </script>
 <style scoped>

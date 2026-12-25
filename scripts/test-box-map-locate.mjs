@@ -6,7 +6,7 @@ import ts from 'typescript'
 const source = readFileSync(new URL('../src/views/sanitation/box-map.vue', import.meta.url), 'utf8')
 const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
 const ast = ts.createSourceFile('box-map.ts', script, ts.ScriptTarget.Latest, true)
-const names = ['focusMatchedTarget', 'matchTownship', 'matchVillage', 'getLocateSuggestions', 'onLocateSelect', 'onLocateEnter']
+const names = ['boxType', 'locateLabel', 'validBoxPosition', 'focusMatchedTarget', 'matchTownship', 'matchVillage', 'getLocateSuggestions', 'onLocateSelect', 'onLocateEnter']
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node)
   && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const { outputText } = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } })
@@ -18,7 +18,7 @@ function setup({ target = box, town = '', village = '', overflow = false, transp
   const actions = []
   let flushed = false
   const context = vm.createContext({
-    keyword: ref(vehicle ? '6095' : '048'),
+    enabledBoxTypes: ref(['小勾臂箱']), keyword: ref(vehicle ? '6095' : '048'),
     matchedBoxes: ref(new Set(vehicle ? [] : [target, ...extraBoxes])),
     matchedVehicles: ref(vehicle ? [vehicle] : []),
     townshipFilter: ref(town), villageFilter: ref(village),
@@ -54,8 +54,8 @@ for (const [options, expected] of [
   [{ town: '__unmatched__' }, ['', '', false, false]],
   [{ town: '龙泉镇', village: '__unmatched__' }, ['龙泉镇', '', false, false]],
   [{ overflow: true, transporting: true }, ['', '', false, false]],
-  [{ town: '龙泉镇', village: '某村', overflow: true, transporting: true, task: true, target: { ...box, overflowStatus: 1 } }, ['龙泉镇', '某村', true, true]],
-  [{ town: '善应镇', overflow: true, task: true, target: { ...box, overflowStatus: 1 } }, ['', '', true, false]],
+  [{ town: '龙泉镇', village: '某村', overflow: true, transporting: true, task: true, target: { ...box, overflowStatus: 1, mapStatus: 'FULL' } }, ['龙泉镇', '某村', true, true]],
+  [{ town: '善应镇', overflow: true, task: true, target: { ...box, overflowStatus: 1, mapStatus: 'FULL' } }, ['', '', true, false]],
 ]) {
   const test = setup(options)
   await test.context.focusMatchedTarget()
@@ -119,3 +119,11 @@ await entered.context.onLocateEnter({ defaultPrevented: false })
 assert.deepEqual(entered.actions, [48])
 
 console.log('Box map global locate and filter regression checks passed')
+
+const big = { ...box, id: -1, big: true, deviceNo: 'Y21935', containerNo: 'DGB-002' }
+const duplicate = setup({ target: big, extraBoxes: [{ ...big, id: -2, deviceNo: 'Y22087' }] })
+duplicate.context.keyword.value = 'DGB-002'
+assert.deepEqual([...duplicate.context.getLocateSuggestions()], ['DGB-002 · Y21935', 'DGB-002 · Y22087'])
+await duplicate.context.onLocateSelect('DGB-002 · Y22087')
+assert.deepEqual(duplicate.actions, [-2])
+assert.deepEqual([...duplicate.context.enabledBoxTypes.value], ['小勾臂箱', '大勾臂箱'])

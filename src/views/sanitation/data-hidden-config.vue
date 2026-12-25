@@ -6,7 +6,7 @@
         <div class="page-subtitle">统一管理展示范围、公司收集点排除规则和箱体地图满溢参数。</div>
       </div>
       <a-space>
-        <a-button type="primary" :loading="loading || excludedPointsLoading" :disabled="saving" @click="refreshAll">
+        <a-button type="primary" :loading="loading || bigLoading || excludedPointsLoading" :disabled="saving" @click="refreshAll">
           <template #icon><icon-sync /></template>
           更新
         </a-button>
@@ -34,7 +34,7 @@
         </a-tab-pane>
 
         <!-- 箱体 -->
-        <a-tab-pane key="boxes" title="箱体">
+        <a-tab-pane key="boxes" title="小勾臂箱">
           <div class="toolbar">
             <a-input v-model="boxKeyword" allow-clear placeholder="搜索箱号/名称" style="width: 260px">
               <template #prefix><icon-search /></template>
@@ -47,12 +47,43 @@
             <template #columns>
               <a-table-column title="箱号" data-index="containerNo" :width="90" />
               <a-table-column title="名称" data-index="containerName" :min-width="200" />
-              <a-table-column title="满溢率" :width="90">
+              <a-table-column title="装载率" :width="90">
                 <template #cell="{ record }"><span :class="{ 'fill-high': (record.fillLevel ?? 0) >= 90 }">{{ record.fillLevel ?? 0 }}%</span></template>
               </a-table-column>
               <a-table-column title="是否显示" :width="110" align="center">
                 <template #cell="{ record }">
                   <a-switch :disabled="loading || saving" :loading="saving" :model-value="!hiddenBoxIds.has(record.id)" @change="(v) => toggleBox(record.id, v)" />
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
+        </a-tab-pane>
+
+        <a-tab-pane key="bigBoxes" title="大勾臂箱">
+          <div class="toolbar">
+            <a-input v-model="bigKeyword" allow-clear placeholder="搜索箱号、名称或设备号" style="width: 260px">
+              <template #prefix><icon-search /></template>
+            </a-input>
+            <a-button size="small" :disabled="!canChangeBig" @click="setBigHidden(bigBoxes, false)">全部显示</a-button>
+            <a-button size="small" status="danger" :disabled="!canChangeBig" @click="setBigHidden(bigBoxes, true)">全部隐藏</a-button>
+            <span class="toolbar-info">共 {{ bigBoxes.length }} 个，已隐藏 {{ hiddenBigCount }} 个</span>
+          </div>
+          <a-alert v-if="bigError" type="warning">{{ bigError }}</a-alert>
+          <a-table :data="bigRows" :loading="bigLoading" :pagination="{ pageSize: 50, showTotal: true }" :scroll="{ x: 1040, y: 520 }" row-key="deviceNo" size="small">
+            <template #columns>
+              <a-table-column title="箱号" data-index="containerNo" :width="110" />
+              <a-table-column title="设备号" data-index="deviceNo" :width="110" />
+              <a-table-column title="名称" data-index="containerName" :min-width="170" />
+              <a-table-column title="经度、纬度" :width="208">
+                <template #cell="{ record }">{{ record.longitude != null && record.latitude != null ? record.longitude + ', ' + record.latitude : '—' }}</template>
+              </a-table-column>
+              <a-table-column title="最后上报时间" data-index="reportTime" :width="180" />
+              <a-table-column title="装载率" :width="90">
+                <template #cell="{ record }">{{ record.fillLevel != null && record.fillLevel >= 0 && record.fillLevel <= 100 ? record.fillLevel + '%' : '—' }}</template>
+              </a-table-column>
+              <a-table-column title="是否显示" :width="110" align="center" fixed="right">
+                <template #cell="{ record }">
+                  <a-switch :disabled="!canChangeBig" :loading="saving" :model-value="!hiddenBigDevices.has(record.deviceNo)" @change="v => setBigHidden([record], !v)" />
                 </template>
               </a-table-column>
             </template>
@@ -124,6 +155,10 @@ import { Message } from '@arco-design/web-vue'
 import {
   daasAuth,
   collectorMapRequest,
+  collectorDaasFetch,
+  loadDataVisibility,
+  getHiddenBigBoxDeviceNos,
+  saveBigBoxVisibility,
   getHiddenBoxIds,
   getHiddenPointIds,
   saveDataVisibility,
@@ -139,6 +174,12 @@ interface Box {
   containerNo: string
   containerName: string
   fillLevel: number
+}
+interface BigBox extends Omit<Box, 'id'> {
+  deviceNo: string
+  longitude: number | null
+  latitude: number | null
+  reportTime: string
 }
 interface Point {
   id: number
@@ -157,6 +198,47 @@ const points = ref<Point[]>([])
 const hiddenBoxIds = ref<Set<number>>(new Set(getHiddenBoxIds()))
 const hiddenPointIds = ref<Set<number>>(new Set(getHiddenPointIds()))
 const boxKeyword = ref('')
+const bigBoxes = ref<BigBox[]>([])
+const bigKeyword = ref('')
+const bigLoading = ref(false)
+const bigError = ref('')
+const hiddenBigDevices = computed(() => getHiddenBigBoxDeviceNos())
+const hiddenBigCount = computed(() => bigBoxes.value.filter(box => hiddenBigDevices.value.has(box.deviceNo)).length)
+const canChangeBig = computed(() => !loading.value && !saving.value && !bigLoading.value && !bigError.value && bigBoxes.value.length > 0)
+const bigRows = computed(() => {
+  const query = bigKeyword.value.trim().toLowerCase()
+  const hidden = hiddenBigDevices.value
+  return bigBoxes.value.filter(box => [box.containerNo, box.containerName, box.deviceNo].some(value => value?.toLowerCase().includes(query)))
+    .sort((a, b) => Number(hidden.has(b.deviceNo)) - Number(hidden.has(a.deviceNo)))
+})
+
+async function setBigHidden(rows: BigBox[], hidden: boolean) {
+  if (!canChangeBig.value) return
+  saving.value = true
+  try {
+    await saveBigBoxVisibility(rows.map(box => box.deviceNo), hidden)
+    Message.success('大勾臂箱展示配置已保存')
+  } catch (error) {
+    Message.error(error instanceof Error ? error.message : '大勾臂箱配置保存失败')
+  } finally { saving.value = false }
+}
+
+async function loadBigBoxes() {
+  if (bigLoading.value || saving.value) return
+  bigLoading.value = true
+  bigError.value = ''
+  try {
+    const [response, config] = await Promise.all([
+      collectorDaasFetch('/api/collector/box-map/big-boxes?includeHidden=true', { timeoutMs: 28000, maxAttempts: 1 }),
+      loadDataVisibility(),
+    ])
+    const list = await response.json()
+    if (!Array.isArray(list)) throw new Error('大勾臂箱列表格式异常')
+    bigBoxes.value = list
+    if (!Array.isArray(config.hiddenBigBoxDeviceNos)) bigError.value = '当前后端尚未支持大勾臂箱隐藏配置，请更新后端。'
+  } catch { bigError.value = '大勾臂箱或隐藏名单加载失败，请点击更新重试。' }
+  finally { bigLoading.value = false }
+}
 const pointKeyword = ref('')
 const excludedPointKeyword = ref('')
 const excludedPointsLoading = ref(false)
@@ -177,7 +259,8 @@ async function saveToken() {
     await saveSharedDaasToken(tokenInput.value)
     Message.success('Token 已保存到采集服务')
     tokenModalVisible.value = false
-    void loadAll(true)
+    if (activeTab.value === 'bigBoxes') void loadBigBoxes()
+    else void loadAll(true)
     return true
   } catch (error) {
     Message.error(`Token 保存失败：${error instanceof Error ? error.message : '请检查采集服务'}`)
@@ -300,6 +383,7 @@ async function loadAll(silent = false) {
 }
 async function refreshAll() {
   if (activeTab.value === 'general') return fillSettings.value?.load()
+  if (activeTab.value === 'bigBoxes') return loadBigBoxes()
   await Promise.all([loadAll(), loadExcludedPoints()])
 }
 
@@ -320,10 +404,15 @@ onMounted(() => {
   })
 })
 // 常规设置仅使用本地原型数据，首次打开其他标签时再加载业务数据。
-watch(activeTab, () => {
-  void loadAll(true)
-  void loadExcludedPoints()
-}, { once: true })
+let initialized = false
+watch(activeTab, (tab) => {
+  if (tab === 'bigBoxes') return void loadBigBoxes()
+  if (tab !== 'general' && !initialized) {
+    initialized = true
+    void loadAll(true)
+    void loadExcludedPoints()
+  }
+})
 onBeforeUnmount(() => {
   offBoxes?.()
   offPoints?.()

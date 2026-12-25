@@ -8,7 +8,7 @@ import { computed, reactive, ref, watch, nextTick } from 'vue'
 const source = readFileSync(new URL('../src/views/sanitation/box-map.vue', import.meta.url), 'utf8')
 const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
 const ast = ts.createSourceFile('box-map.ts', script, ts.ScriptTarget.Latest, true)
-const names = ['loadFromCloud', 'loadTransportTasks', 'loadCollectionPoints', 'refreshMapData', 'assignBoxAreas', 'isCollectionPointNameKey']
+const names = ['loadBigBoxes', 'loadFromCloud', 'loadTransportTasks', 'loadCollectionPoints', 'refreshMapData', 'assignBoxAreas', 'isCollectionPointNameKey']
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node)
   && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const { outputText } = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } })
@@ -20,15 +20,25 @@ const deferred = () => {
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 function setup() {
+  const bigRequest = deferred()
+  const smallBoxes = ref([]), bigBoxes = ref([])
   const boxRequest = deferred()
   const transportRequest = deferred()
   const pointsRequest = deferred()
   const events = []
+  const hiddenDevices = ref(new Set())
+  const displayed = ast.statements.find(node => node.getText(ast).startsWith('const displayedBigBoxes ='))
+  const combined = ast.statements.find(node => node.getText(ast).startsWith('const boxes = computed'))
+  const source = [displayed, combined].map(node => node.getText(ast)).join('\n')
   const context = vm.createContext({
     cloudLoading: ref(false), transportTasksLoading: ref(false), transportTasksError: ref(false),
     pointsLoading: ref(false), pointsError: ref(false), pointsLoadedAt: 0,
     selectedBox: ref(), currentResidence: ref(), residenceLoading: ref(false),
-    boxes: ref([]), points: ref([]), todayTransportTasks: ref([{ taskId: 'previous' }]),
+    loadDataVisibility: async () => ({}), smallBoxes, bigBoxes, computed, hiddenDevices,
+    getHiddenBigBoxDeviceNos: () => new Set(hiddenDevices.value),
+    disposed: false, bigBoxesLoading: false, bigBoxesError: ref(false), bigMarkerIds: new Map(),
+    collectorDaasFetch: () => { events.push('big-start'); return bigRequest.promise },
+    residenceNow: ref(0), points: ref([]), todayTransportTasks: ref([{ taskId: 'previous' }]),
     boxAreas: reactive(new Map()), residenceCache: new Map(), WeakMap,
     collectorMapBoxesRequest: () => {
       events.push('boxes-start')
@@ -50,24 +60,34 @@ function setup() {
     Message: { success: text => events.push(text), warning: () => events.push('warning') },
     console: { warn() {} },
   })
+  vm.runInContext(ts.transpileModule(source + '\nglobalThis.boxes = boxes', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context)
   vm.runInContext(outputText, context)
-  return { context, boxRequest, transportRequest, pointsRequest, events }
+  return { context, bigRequest, boxRequest, transportRequest, pointsRequest, events }
 }
 
 // 箱体、运单、车辆同时开始；箱体完成后按钮立即结束，慢运单仍可随后补齐。
 const slow = setup()
 const refresh = slow.context.refreshMapData()
-assert.deepEqual(slow.events, ['points-start', 'transport-start', 'new-box-ids-start', 'boxes-start', 'vehicles-start'])
+assert.deepEqual(slow.events, ['points-start', 'transport-start', 'new-box-ids-start', 'big-start', 'boxes-start', 'vehicles-start'])
 const town = computed(() => slow.context.boxAreas.get(1)?.township)
 slow.boxRequest.resolve([{ id: 1, longitude: 114, latitude: 36, matchObject: '{"收集点":{}}' }])
 await refresh
 assert.equal(slow.context.cloudLoading.value, false)
 assert.equal(slow.context.boxes.value[0].id, 1)
-assert.ok(slow.events.includes('已从云端更新 1 个箱体'))
+assert.ok(slow.events.includes('已从云端更新 1 个小勾臂箱'))
 assert.equal(slow.context.transportTasksLoading.value, true, '箱体成功提示无需等待运单')
 assert.equal(slow.context.todayTransportTasks.value[0].taskId, 'previous')
 assert.equal(slow.context.pointsLoading.value, true)
 assert.equal(town.value, undefined)
+slow.bigRequest.resolve({ json: async () => [{ deviceNo: 'Y21935', containerNo: 'DGB-002' }, { deviceNo: 'Y22087', containerNo: 'DGB-002' }] })
+await settle()
+assert.deepEqual(Array.from(slow.context.boxes.value, b => b.id), [1, -1, -2])
+assert.equal(slow.context.smallBoxes.value.length, 1)
+slow.context.hiddenDevices.value.add('Y22087')
+assert.deepEqual(Array.from(slow.context.boxes.value, b => b.id), [1, -1])
+assert.equal(slow.context.boxes.value[1].deviceNo, 'Y21935')
+slow.context.hiddenDevices.value.clear()
+assert.equal(slow.context.boxes.value.length, 3)
 // 收集点延迟到达后归属筛选应立即更新，无需再刷新一次箱体。
 slow.pointsRequest.resolve([{ id: 10, pointName: '收集点', townshipName: '测试镇', villageName: '测试村', longitude: 114, latitude: 36 }])
 await settle()
@@ -89,12 +109,14 @@ assert.ok(slow.events.includes('transport-applied'))
 const failed = setup()
 failed.context.points.value = [{ id: 30, pointName: '原收集点' }]
 const failedRefresh = failed.context.refreshMapData()
+failed.bigRequest.reject(new Error('big boxes unavailable'))
 failed.transportRequest.reject(new Error('upstream timeout'))
 failed.boxRequest.resolve([{ id: 2 }])
 failed.pointsRequest.reject(new Error('points unavailable'))
 await failedRefresh
 await settle()
 assert.equal(failed.context.boxes.value[0].id, 2)
+assert.equal(failed.context.bigBoxesError.value, true)
 assert.equal(failed.context.todayTransportTasks.value[0].taskId, 'previous')
 assert.equal(failed.context.transportTasksError.value, true)
 assert.equal(failed.context.transportTasksLoading.value, false)

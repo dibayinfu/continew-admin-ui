@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/views/sanitation/box-map.vue', impor
 const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
 const ast = ts.createSourceFile('box-map.ts', script, ts.ScriptTarget.Latest, true)
 const names = ['loadVehicles', 'loadVehicleTypes', 'responseDataArray', 'selectBox',
-  'loadCurrentResidence', 'loadCurrentOverflow', 'hasMatchedArea', 'syncSelectedBox', 'drawMarkers']
+  'loadCurrentResidence', 'hasMatchedArea', 'syncSelectedBox', 'drawMarkers', 'createBoxMarker', 'markerClass']
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node)
   && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const { outputText } = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } })
@@ -31,8 +31,8 @@ function setup() {
     collectorVehicleRuntimeRequest: () => { events.push('runtime-start'); return runtime.promise },
     collectorVehicleTypesRequest: () => { events.push('types-start'); return types.promise },
     indexVehicleTypes: () => events.push('types-applied'),
-    cloudLoading: ref(true), selectedBox: ref(), currentResidence: ref(), currentOverflow: ref(), residenceCache: new Map(),
-    residenceLoading: ref(false), residenceError: ref(false), overflowLoading: ref(false), overflowError: ref(false),
+    cloudLoading: ref(true), selectedBox: ref(), currentResidence: ref(), residenceCache: new Map(),
+    residenceLoading: ref(false), residenceError: ref(false),
     residenceRequestVersion: 0, historyVisible: ref(false),
     boxAreas: new Map([[1, { township: '镇', village: '村', pointName: '点1' }], [2, { township: '镇', village: '村', pointName: '点2' }]]),
     collectorDaasFetch: (url, options) => {
@@ -41,9 +41,17 @@ function setup() {
       details.set(url, request)
       return request.promise
     },
-    visibleBoxes: ref([boxA, boxB]), amap: {}, markers: [],
+    visibleBoxes: ref([boxA, boxB]), amap: {
+      Pixel: class {},
+      Marker: class {
+        constructor(options) { Object.assign(this, options) }
+        on(event, handler) { this[event] = handler }
+        setMap() {}
+      },
+    }, markers: [],
     map: { getZoom: () => 14, setZoomAndCenter: () => events.push('center'), setFitView: () => events.push('fit') },
-    clearBoxOverlays() {}, shouldShowBoxLabels: () => true, createBoxMarker: box => ({ id: box.id }),
+    clearBoxOverlays() {}, shouldShowBoxLabels: () => true, markerTone: () => '', isNewBox: () => false, hasTransportTask: () => false,
+    matchedBoxes: ref(null), escapeHtml: String,
     getHiddenBoxIds: () => new Set(), closeVehicleInfo() {}, getGcjPoint: () => ({ lng: 114, lat: 36 }),
     closeHistoryTrack: () => events.push('history-closed'),
     Message: { success() {}, warning() {} }, console: { warn() {} },
@@ -91,17 +99,19 @@ for (const [url, request] of detail.details) {
 }
 await settle()
 assert.equal(detail.context.currentResidence.value, undefined)
-assert.equal(detail.context.currentOverflow.value, undefined)
 assert.equal(detail.context.residenceLoading.value, true)
-assert.equal(detail.context.overflowLoading.value, true)
 for (const [url, request] of detail.details) {
   if (url.includes('/2/')) request.resolve(new Response(JSON.stringify({ boxId: 2 })))
 }
 await settle()
 assert.equal(detail.context.currentResidence.value.boxId, 2)
-assert.equal(detail.context.currentOverflow.value.boxId, 2)
 assert.equal(detail.context.residenceLoading.value, false)
-assert.equal(detail.context.overflowLoading.value, false)
+
+// 大箱不使用小箱驻留接口，满溢状态随实时列表同步。
+const large = setup()
+large.context.selectBox({ ...boxA, big: true, mapStatus: 'FULL' })
+assert.equal(large.details.size, 0)
+assert.equal(large.context.selectedBox.value.mapStatus, 'FULL')
 
 // 新箱体对象按 ID 延续选中状态和历史面板，不移动视野。
 detail.context.historyVisible.value = true
@@ -125,3 +135,21 @@ detail.context.getHiddenBoxIds = () => new Set([2])
 detail.context.drawMarkers(false)
 assert.equal(detail.context.selectedBox.value, undefined, '隐藏配置仍需关闭被隐藏箱体的详情')
 console.log('Vehicle independence, delayed details and selection continuity checks passed')
+
+// 同坐标的大小箱依次点击，置顶必须发生在高德 Marker 层，且刷新后仍按 ID 选中。
+const overlap = setup().context
+const lower = { id: -1, big: true, containerNo: 'DGB-001' }
+const upper = { id: 3, containerNo: '003' }
+overlap.visibleBoxes.value = [lower, upper]
+overlap.drawMarkers(false)
+assert.ok(overlap.markers[0].zIndex < overlap.markers[1].zIndex)
+overlap.markers[0].click()
+assert.ok(overlap.markers[0].zIndex > overlap.markers[1].zIndex)
+assert.match(overlap.markers[0].content, /selected/)
+overlap.visibleBoxes.value = [{ ...lower }, { ...upper }]
+overlap.drawMarkers(false)
+assert.ok(overlap.markers[0].zIndex > overlap.markers[1].zIndex)
+overlap.markers[1].click()
+assert.ok(overlap.markers[1].zIndex > overlap.markers[0].zIndex)
+assert.doesNotMatch(overlap.markers[0].content, /selected/)
+console.log('Overlapping box selection and stacking checks passed')

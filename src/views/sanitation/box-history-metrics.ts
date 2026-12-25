@@ -41,7 +41,7 @@ export interface TimedBoxSample extends BoxHistorySample { timestamp: number }
 export interface BoxPointSegment { start: number, end: number, key: string, name: string, color: string }
 export const HISTORY_GAP_MS = 60 * 60 * 1000
 const POINT_COLORS = ['#165dff', '#00b42a', '#ff7d00', '#722ed1', '#14c9c9', '#f5319d', '#86909c']
-export const METRIC_LABELS: Record<BoxHistoryMetric, string> = { fillLevel: '垃圾占比', temperature: '温度', battery: '电量' }
+export const METRIC_LABELS: Record<BoxHistoryMetric, string> = { fillLevel: '装载率', temperature: '温度', battery: '电量' }
 
 export function normalizeHistorySamples(samples: BoxHistorySample[]): TimedBoxSample[] {
   return samples.map(sample => ({ ...sample, timestamp: parseBeijingDateTime(sample.time).getTime() }))
@@ -50,6 +50,15 @@ export function normalizeHistorySamples(samples: BoxHistorySample[]): TimedBoxSa
 export function sampleMetricValue(sample: BoxHistorySample, metric: BoxHistoryMetric): number | null {
   const value = sample[metric]
   return value != null && Number.isFinite(value) && (metric === 'temperature' || (value >= 0 && value <= 100)) ? value : null
+}
+export function metricLineData(samples: TimedBoxSample[], metric: BoxHistoryMetric) {
+  const data: Array<{ value: [number, number | null], pointName?: string | null }> = []
+  samples.forEach((sample, index) => {
+    const previous = samples[index - 1]
+    if (previous && sample.timestamp - previous.timestamp > HISTORY_GAP_MS) data.push({ value: [(previous.timestamp + sample.timestamp) / 2, null] })
+    data.push({ value: [sample.timestamp, sampleMetricValue(sample, metric)], pointName: sample.pointName })
+  })
+  return data
 }
 /** 只连接缺口两端的有效值，各段用 null 隔开，不补造采集值或向首尾外推。 */
 export function buildMetricGapData(samples: TimedBoxSample[], metric: BoxHistoryMetric): Array<[number, number | null]> {

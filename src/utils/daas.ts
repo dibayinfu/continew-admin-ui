@@ -49,6 +49,7 @@ export function clearDaasToken() {
 
 /** 隐藏配置的本地缓存：后台不可用时保留上次成功读取的全局名单作为兜底。 */
 const HIDDEN_BOXES_KEY = 'sbg-monitor:hidden-boxes'
+const HIDDEN_BIG_BOXES_KEY = 'sbg-monitor:hidden-big-box-devices'
 const HIDDEN_POINTS_KEY = 'sbg-monitor:hidden-points'
 
 function readIdSet(key: string): Set<number> {
@@ -62,22 +63,34 @@ function readIdSet(key: string): Set<number> {
 function writeIdSet(key: string, ids: Set<number> | number[]) {
   try { localStorage.setItem(key, JSON.stringify(Array.from(ids))) } catch { /* 忽略 */ }
 }
+function readBigBoxDevices(): Set<string> {
+  try {
+    const ids = JSON.parse(read(HIDDEN_BIG_BOXES_KEY) || '[]')
+    return new Set(Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [])
+  } catch { return new Set() }
+}
 const dataVisibility = reactive({
+  hiddenBigBoxDeviceNos: readBigBoxDevices(),
   hiddenBoxIds: readIdSet(HIDDEN_BOXES_KEY),
   hiddenPointIds: readIdSet(HIDDEN_POINTS_KEY),
 })
-// computed 地图筛选会追踪这两个集合，保存成功后立即重新绘制。
+// 地图筛选追踪隐藏名单，保存成功后立即重绘。
+export function getHiddenBigBoxDeviceNos(): Set<string> { return new Set(dataVisibility.hiddenBigBoxDeviceNos) }
 export function getHiddenBoxIds(): Set<number> { return new Set(dataVisibility.hiddenBoxIds) }
 export function getHiddenPointIds(): Set<number> { return new Set(dataVisibility.hiddenPointIds) }
 function cacheHiddenBoxIds(ids: Set<number> | number[]) { writeIdSet(HIDDEN_BOXES_KEY, ids) }
 function cacheHiddenPointIds(ids: Set<number> | number[]) { writeIdSet(HIDDEN_POINTS_KEY, ids) }
 
-export interface DataVisibilityConfig { hiddenBoxIds: number[]; hiddenPointIds: number[] }
+export interface DataVisibilityConfig { hiddenBigBoxDeviceNos?: string[]; hiddenBoxIds: number[]; hiddenPointIds: number[] }
 
 function normalizeIds(value: unknown): number[] {
   return Array.from(new Set(Array.isArray(value) ? value.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []))
 }
 function applyDataVisibility(config: Partial<DataVisibilityConfig>) {
+  if (Array.isArray(config.hiddenBigBoxDeviceNos)) {
+    dataVisibility.hiddenBigBoxDeviceNos = new Set(config.hiddenBigBoxDeviceNos)
+    write(HIDDEN_BIG_BOXES_KEY, JSON.stringify([...dataVisibility.hiddenBigBoxDeviceNos]))
+  }
   if (config.hiddenBoxIds) {
     dataVisibility.hiddenBoxIds = new Set(normalizeIds(config.hiddenBoxIds))
     cacheHiddenBoxIds(dataVisibility.hiddenBoxIds)
@@ -90,10 +103,11 @@ function applyDataVisibility(config: Partial<DataVisibilityConfig>) {
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (event) => {
-    if (event.key === HIDDEN_BOXES_KEY || event.key === HIDDEN_POINTS_KEY || event.key === null) {
+    if (event.key === HIDDEN_BIG_BOXES_KEY || event.key === HIDDEN_BOXES_KEY || event.key === HIDDEN_POINTS_KEY || event.key === null) {
       visibilityLoadedAt = 0
       visibilityRevision++
     }
+    if (event.key === HIDDEN_BIG_BOXES_KEY || event.key === null) dataVisibility.hiddenBigBoxDeviceNos = readBigBoxDevices()
     if (event.key === HIDDEN_BOXES_KEY || event.key === null) dataVisibility.hiddenBoxIds = readIdSet(HIDDEN_BOXES_KEY)
     if (event.key === HIDDEN_POINTS_KEY || event.key === null) dataVisibility.hiddenPointIds = readIdSet(HIDDEN_POINTS_KEY)
   })
@@ -106,7 +120,7 @@ let visibilityRequest: Promise<DataVisibilityConfig> | undefined
 let visibilityRequestRevision = -1
 
 function currentDataVisibility(): DataVisibilityConfig {
-  return { hiddenBoxIds: [...dataVisibility.hiddenBoxIds], hiddenPointIds: [...dataVisibility.hiddenPointIds] }
+  return { hiddenBigBoxDeviceNos: [...dataVisibility.hiddenBigBoxDeviceNos], hiddenBoxIds: [...dataVisibility.hiddenBoxIds], hiddenPointIds: [...dataVisibility.hiddenPointIds] }
 }
 
 /** 配置页默认强制校验；地图可短缓存。同一版本的并发读取复用请求。 */
@@ -119,7 +133,7 @@ export async function loadDataVisibility(maxAgeMs = 0): Promise<DataVisibilityCo
   const request = (async () => {
     const response = await collectorDaasFetch('/api/collector/data-visibility', { timeoutMs: 4000, maxAttempts: 1 })
     const config = await response.json() as DataVisibilityConfig
-    const normalized = { hiddenBoxIds: normalizeIds(config.hiddenBoxIds), hiddenPointIds: normalizeIds(config.hiddenPointIds) }
+    const normalized = { hiddenBigBoxDeviceNos: config.hiddenBigBoxDeviceNos, hiddenBoxIds: normalizeIds(config.hiddenBoxIds), hiddenPointIds: normalizeIds(config.hiddenPointIds) }
     // 保存前发出的 GET 可能晚返回，不能用旧名单覆盖已保存的开关或缓存时间。
     if (revision === visibilityRevision && visibilitySaves === 0) {
       applyDataVisibility(normalized)
@@ -137,14 +151,26 @@ export async function loadDataVisibility(maxAgeMs = 0): Promise<DataVisibilityCo
 /** 保存完整全局名单，成功后才更新本地兜底缓存。 */
 export async function saveDataVisibility(config: DataVisibilityConfig): Promise<void> {
   const normalized = { hiddenBoxIds: normalizeIds(config.hiddenBoxIds), hiddenPointIds: normalizeIds(config.hiddenPointIds) }
+  return putVisibility('', normalized, () => normalized)
+}
+
+export async function saveBigBoxVisibility(deviceNos: string[], hidden: boolean) {
+  return putVisibility('/big-boxes', { deviceNos, hidden }, (text) => {
+    const devices = JSON.parse(text)
+    if (!Array.isArray(devices)) throw new Error('大勾臂箱隐藏名单格式错误')
+    return { hiddenBigBoxDeviceNos: devices }
+  })
+}
+
+async function putVisibility(path: string, payload: object, result: (text: string) => Partial<DataVisibilityConfig>) {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 15000)
   visibilityRevision++
   visibilitySaves++
   visibilityLoadedAt = 0
   try {
-    const response = await fetch(`${COLLECTOR_API_BASE_URL}/api/collector/data-visibility`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(normalized), signal: controller.signal,
+    const response = await fetch(`${COLLECTOR_API_BASE_URL}/api/collector/data-visibility${path}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal,
     })
     // 读完响应体后再清除超时，避免响应体挂起阻塞后续保存。
     const text = await response.text()
@@ -156,7 +182,7 @@ export async function saveDataVisibility(config: DataVisibilityConfig): Promise<
       } catch { /* 代理可能返回 HTML 错误页 */ }
       throw new Error(`保存全局隐藏配置失败：${detail || `HTTP ${response.status}`}`)
     }
-    applyDataVisibility(normalized)
+    applyDataVisibility(result(text))
     visibilityLoadedAt = Date.now()
   } catch (error) {
     if (controller.signal.aborted) throw new Error('保存全局隐藏配置超时，请刷新配置确认结果后重试')

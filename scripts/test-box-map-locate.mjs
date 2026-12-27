@@ -6,7 +6,7 @@ import ts from 'typescript'
 const source = readFileSync(new URL('../src/views/sanitation/box-map.vue', import.meta.url), 'utf8')
 const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
 const ast = ts.createSourceFile('box-map.ts', script, ts.ScriptTarget.Latest, true)
-const names = ['boxType', 'locateLabel', 'validBoxPosition', 'focusMatchedTarget', 'matchTownship', 'matchVillage', 'getLocateSuggestions', 'onLocateSelect', 'onLocateEnter']
+const names = ['boxType', 'locateDisplay', 'locateLabel', 'validBoxPosition', 'focusMatchedTarget', 'matchTownship', 'matchVillage', 'getLocateSuggestions', 'onLocateSelect', 'onLocateEnter']
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node)
   && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const { outputText } = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } })
@@ -121,6 +121,14 @@ assert.deepEqual(entered.actions, [48])
 console.log('Box map global locate and filter regression checks passed')
 
 const big = { ...box, id: -1, big: true, deviceNo: 'Y21935', containerNo: 'DGB-002' }
+const single = setup({ target: { ...big, containerNo: 'DGB-009', deviceNo: 'Y22040' } })
+single.context.keyword.value = 'Y22040'
+const [option] = single.context.getLocateSuggestions()
+assert.equal(single.context.locateDisplay(option), 'DGB-009')
+await single.context.onLocateSelect(option)
+assert.equal(single.context.locateDisplay(single.context.keyword.value), 'DGB-009')
+assert.deepEqual(single.actions, [-1])
+
 const duplicate = setup({ target: big, extraBoxes: [{ ...big, id: -2, deviceNo: 'Y22087' }] })
 duplicate.context.keyword.value = 'DGB-002'
 assert.deepEqual([...duplicate.context.getLocateSuggestions()], ['DGB-002 · Y21935', 'DGB-002 · Y22087'])

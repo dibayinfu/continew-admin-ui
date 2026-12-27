@@ -192,8 +192,9 @@
     <a-card class="filter-card" :bordered="false">
       <div class="filter-block locate-block">
         <span class="filter-label">快速定位</span>
-        <a-auto-complete v-model="keyword" class="locate-input" :data="locateSuggestions.slice(0, 8)" :filter-option="false" allow-clear aria-label="箱号、大箱设备号或勾臂车车牌号" placeholder="箱号、设备号或车牌" @select="onLocateSelect" @press-enter="onLocateEnter">
+        <a-auto-complete :model-value="locateDisplay(keyword)" class="locate-input" @update:model-value="keyword = $event" :data="locateSuggestions.slice(0, 8)" :filter-option="false" allow-clear aria-label="箱号、大箱设备号或勾臂车车牌号" placeholder="箱号、设备号或车牌" @select="onLocateSelect" @press-enter="onLocateEnter">
           <template #prefix><icon-search /></template>
+          <template #option="{ data }">{{ locateDisplay(data.label) }}</template>
           <template v-if="locateSuggestions.length > 8" #footer>
             <div class="locate-suggestions-footer">请输入更完整的箱号或车牌</div>
           </template>
@@ -369,7 +370,7 @@
           <div class="detail-scroll">
             <div class="detail-heading">
               <a-tag :color="vehicleTypeOf(selectedVehicle) === '大勾臂车' ? 'cyan' : 'arcoblue'">{{ vehicleTypeOf(selectedVehicle) || '未分类' }}</a-tag>
-              <a-tag :color="vehicleStatus(selectedVehicle) === 'offline' ? 'red' : 'green'">{{ vehicleStatusText(selectedVehicle) }}</a-tag>
+              <a-tag :color="vehicleStatus(selectedVehicle).color">{{ vehicleStatus(selectedVehicle).text }}</a-tag>
               <div class="box-detail-actions">
                 <a-tooltip v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :content="selectedVehicle.vinCode ? '电量曲线' : '缺少车架号，无法查询曲线'">
                   <span><a-button type="primary" size="mini" aria-label="电量曲线" :disabled="!selectedVehicle.vinCode" @click="vehicleHistoryOpen = true"><template #icon><BoxHistoryIcon type="battery" /></template></a-button></span>
@@ -379,9 +380,13 @@
               </div>
             </div>
             <VehicleBattery v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :key="selectedVehicle.id"
-              :vehicle="selectedVehicle" :charging="vehicleStatus(selectedVehicle) === 'charging'"
-              :offline="vehicleStatus(selectedVehicle) === 'offline'" />
+              :vehicle="selectedVehicle" :charging="vehicleStatus(selectedVehicle).key === 'charging'"
+              :offline="vehicleStatus(selectedVehicle).key === 'offline'" />
             <div class="location-summary">
+              <div v-if="parkingDuration" class="residence-summary" :title="`从本标签页首次观测到车辆在 ${PARKING_RADIUS_METERS} 米范围内停留开始，超过 ${PARKING_THRESHOLD_MINUTES} 分钟后显示。离线时仅依据最后位置估算。`">
+                <span>停车时长（{{ vehicleStatus(selectedVehicle).key === 'offline' ? '离线估算' : '估算' }}）</span>
+                <b>{{ parkingDuration }}</b>
+              </div>
               <span class="section-label">驾驶员</span>
               <b>{{ selectedVehicleDriver || (vehicleDriverState === 'loading' ? '加载中…' : vehicleDriverState === 'error' ? '获取失败，请重新点击车辆重试' : '未绑定驾驶员') }}</b>
               <span class="section-label">位置</span>
@@ -577,15 +582,21 @@ interface VehicleRuntime {
   plateNumber: string
   longitude: number
   latitude: number
-  onlineState?: number | null
-  chargingState?: number | null
+  vehicleState?: number | string | null
   organizationName?: string | null
   vehicleModelId?: number | null
 }
 interface VehicleTypeItem { id?: number | string }
 interface VehicleTypeGroup { modelName?: string, vehicleList?: VehicleTypeItem[] }
 interface VehicleOrganization { modelVehicleList?: VehicleTypeGroup[], children?: VehicleOrganization[] }
-type VehicleStatus = 'online' | 'offline' | 'charging'
+const vehicleStates = new Map([
+  ['5', { key: 'driving', text: '行驶', color: 'green' }],
+  ['3', { key: 'charging', text: '充电中', color: 'arcoblue' }],
+  ['4', { key: 'charged', text: '充电完成', color: 'cyan' }],
+  ['2', { key: 'parked', text: '停车', color: 'orange' }],
+  ['0', { key: 'offline', text: '离线', color: 'gray' }],
+])
+const unknownVehicleState = { key: 'unknown', text: '状态未知', color: 'gray' }
 interface VehicleAddressCacheItem { coordinate: string, address: string }
 interface TricycleClusterPoint extends Record<string, unknown> { lnglat: [number, number], vehicle: VehicleRuntime }
 
@@ -1213,6 +1224,10 @@ function validBoxPosition(box: Box) {
   return Number.isFinite(box.longitude) && Number.isFinite(box.latitude)
     && Math.abs(box.longitude) <= 180 && Math.abs(box.latitude) <= 90 && (box.longitude !== 0 || box.latitude !== 0)
 }
+// 保留完整定位值以区分同号大箱，列表和输入框只展示箱号。
+function locateDisplay(value: string) {
+  return value.split(' · ', 1)[0]
+}
 function locateLabel(box: Box) {
   return box.big ? `${box.containerNo} · ${box.deviceNo}` : box.containerNo.trim()
 }
@@ -1472,14 +1487,9 @@ function vehicleTypeClass(type: VehicleType) {
   return type === '小勾臂车' ? 'hook' : type === '大勾臂车' ? 'large' : 'tricycle'
 }
 function vehicleTypeOf(vehicle: VehicleRuntime) { return vehicleTypeById.value.get(vehicle.id) }
-function vehicleStatus(vehicle: VehicleRuntime): VehicleStatus {
-  // DAAS 的 chargingState=1 表示充电，充电状态优先于在线状态展示。
-  if (Number(vehicle.chargingState) === 1) return 'charging'
-  return Number(vehicle.onlineState) === 1 ? 'online' : 'offline'
-}
-function vehicleStatusText(vehicle: VehicleRuntime) {
-  const status = vehicleStatus(vehicle)
-  return status === 'charging' ? '充电' : status === 'online' ? '在线' : '离线'
+function vehicleStatus(vehicle: VehicleRuntime) {
+  // 犀重实时列表的综合状态，空值不能转成数字 0（离线）。
+  return vehicleStates.get(String(vehicle.vehicleState ?? '').trim()) ?? unknownVehicleState
 }
 function vehiclePoint(vehicle: VehicleRuntime): GcjPoint {
   return toGcj(Number(vehicle.longitude), Number(vehicle.latitude))
@@ -1512,10 +1522,10 @@ function clearVehicleOverlays() {
 }
 function vehicleMarkerContent(vehicle: VehicleRuntime, selected = false) {
   const type = vehicleTypeOf(vehicle)
-  return `<div class="vehicle-map-marker ${vehicleTypeClass(type || '小三轮')} ${vehicleStatus(vehicle)}${selected ? ' selected' : ''}"><i></i><span>${escapeHtml(vehicle.plateNumber || String(vehicle.id))}</span></div>`
+  return `<div class="vehicle-map-marker ${vehicleTypeClass(type || '小三轮')} ${vehicleStatus(vehicle).key}${selected ? ' selected' : ''}"><i></i><span>${escapeHtml(vehicle.plateNumber || String(vehicle.id))}</span></div>`
 }
 function tricycleMarkerContent(vehicle: VehicleRuntime, selected = false) {
-  return `<div class="vehicle-map-marker tricycle compact ${vehicleStatus(vehicle)}${selected ? ' selected' : ''}"><i></i><svg width="22" height="22" viewBox="0 0 40 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="25" r="2.7"/><circle cx="26" cy="25" r="2.7"/><circle cx="33" cy="25" r="2.7"/><path d="M7 22h27M4 22l2-11q.5-3 4-3h7l2 14M9 9l5 13M17 10h18l-2 12H18zM18 8h17l1 2H17zM20 14h12M4 15h5"/></svg></div>`
+  return `<div title="${escapeHtml(vehicle.plateNumber || vehicle.id)} · ${vehicleStatus(vehicle).text}" class="vehicle-map-marker tricycle compact ${vehicleStatus(vehicle).key}${selected ? ' selected' : ''}"><i></i><svg width="22" height="22" viewBox="0 0 40 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="25" r="2.7"/><circle cx="26" cy="25" r="2.7"/><circle cx="33" cy="25" r="2.7"/><path d="M7 22h27M4 22l2-11q.5-3 4-3h7l2 14M9 9l5 13M17 10h18l-2 12H18zM18 8h17l1 2H17zM20 14h12M4 15h5"/></svg></div>`
 }
 function focusVehicleMarker(marker: AMapMarker, normalContent: string, selectedContent: string, normalZIndex = 300) {
   // 与选中的箱体一致，将刚点击的车辆提高到其它地图覆盖物之上。
@@ -1561,6 +1571,62 @@ const selectedVehicleId = ref<number>()
 const vehicleHistoryOpen = ref(false)
 watch(selectedVehicleId, () => { vehicleHistoryOpen.value = false })
 const selectedVehicle = computed(() => visibleVehicles.value.find(vehicle => vehicle.id === selectedVehicleId.value))
+const PARKING_THRESHOLD_MINUTES = 20
+const PARKING_RADIUS_METERS = 30
+interface ParkingAnchor {
+  longitude: number
+  latitude: number
+  since: number
+}
+interface ParkingSnapshot {
+  at: number
+  anchors: Record<number, ParkingAnchor>
+}
+const parkingStorageKey = 'box-map:parking:v2'
+function readParkingSnapshot(): ParkingSnapshot {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(parkingStorageKey) || 'null')
+    if (Number.isFinite(data?.at) && data.anchors && typeof data.anchors === 'object') return data
+  } catch { /* 禁用存储时只在内存中计时 */ }
+  return { at: 0, anchors: {} }
+}
+function nextParkingSnapshot(previous: ParkingSnapshot, fleet: VehicleRuntime[], now: number, intervalMinutes: number): ParkingSnapshot {
+  const anchors: Record<number, ParkingAnchor> = {}
+  // 允许一次请求的网络延迟，超过刷新周期后不跨缺失的快照累计。
+  const continuous = now >= previous.at && now - previous.at <= intervalMinutes * 60_000 + 30_000
+  for (const vehicle of fleet) {
+    if (vehicleTypeOf(vehicle) === '小三轮') continue
+    const longitude = Number(vehicle.longitude), latitude = Number(vehicle.latitude)
+    if (!longitude || !latitude || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) continue
+    const anchor = continuous && previous.anchors[vehicle.id]
+    if (anchor && Number.isFinite(anchor.since) && anchor.since > 0 && anchor.since <= previous.at) {
+      // 始终比较本次停留的起点，避免低速移动时每次位移都很小而累计停车时长。
+      const east = (longitude - anchor.longitude) * 111320 * Math.cos(anchor.latitude * Math.PI / 180)
+      const north = (latitude - anchor.latitude) * 111320
+      if (Math.hypot(east, north) <= PARKING_RADIUS_METERS) {
+        anchors[vehicle.id] = anchor
+        continue
+      }
+    }
+    anchors[vehicle.id] = { longitude, latitude, since: now }
+  }
+  return { at: now, anchors }
+}
+const parkingSnapshot = shallowRef(readParkingSnapshot())
+watch(vehicles, (fleet) => {
+  parkingSnapshot.value = nextParkingSnapshot(parkingSnapshot.value, fleet, Date.now(), vehicleRefreshMinutes.value)
+  try { sessionStorage.setItem(parkingStorageKey, JSON.stringify(parkingSnapshot.value)) } catch { /* 继续使用内存 */ }
+})
+function vehicleParkingDuration(vehicle: VehicleRuntime | undefined, snapshot: ParkingSnapshot) {
+  if (!vehicle) return ''
+  const type = vehicleTypeOf(vehicle)
+  if (type !== '小勾臂车' && type !== '大勾臂车') return ''
+  const anchor = snapshot.anchors[vehicle.id]
+  if (!anchor) return ''
+  const elapsed = snapshot.at - anchor.since
+  return elapsed > PARKING_THRESHOLD_MINUTES * 60_000 ? formatStayDuration(elapsed / 60_000) : ''
+}
+const parkingDuration = computed(() => vehicleParkingDuration(selectedVehicle.value, parkingSnapshot.value))
 const selectedVehicleLocation = ref('')
 const selectedVehicleBasicInfo = shallowRef<VehicleBasicInfo>()
 const vehicleDriverState = ref<'loading' | 'ready' | 'error'>('ready')
@@ -1648,9 +1714,10 @@ function drawVehicleMarkers() {
     const point = vehiclePoint(vehicle)
     const marker = new amap!.Marker({
       position: [point.lng, point.lat],
-      offset: new amap!.Pixel(-28, -28),
+      anchor: 'bottom-center',
+      offset: new amap!.Pixel(0, 0),
       content: vehicleMarkerContent(vehicle),
-      title: `${vehicle.plateNumber || vehicle.id} · ${vehicleTypeOf(vehicle) || '未分类'} · ${vehicleStatusText(vehicle)}`,
+      title: `${vehicle.plateNumber || vehicle.id} · ${vehicleTypeOf(vehicle) || '未分类'} · ${vehicleStatus(vehicle).text}`,
       zIndex: 300 + index,
     })
     marker.on('click', () => {
@@ -2084,7 +2151,7 @@ async function loadVehicles(silent = false, refreshTypes = false) {
   void loadVehicleTypes(refreshTypes)
   try {
     // 车辆档案只用于车型显示，不能因它的偶发失败而丢弃已经获取到的实时位置。
-    const runtimeResponse = await collectorVehicleRuntimeRequest<unknown>()
+    const runtimeResponse = await collectorVehicleRuntimeRequest<unknown>('map')
     if (!Array.isArray((runtimeResponse as { data?: unknown } | null)?.data)) throw new Error('车辆位置数据格式不正确')
     vehicles.value = responseDataArray<VehicleRuntime>(runtimeResponse)
     if (!silent) Message.success(`已更新 ${vehicles.value.length} 辆车辆位置`)
@@ -2303,7 +2370,17 @@ onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints
 .ai-message-footer { display: flex; align-items: flex-start; flex-direction: column; gap: 3px; }.ai-message-actions { display: flex; align-items: center; gap: 4px; }
 
 .box-map-page :global(.vehicle-map-marker i) { width: 9px; height: 9px; flex: none; border: 2px solid #fff; border-radius: 2px; box-shadow: 0 0 0 1px rgb(29 33 41 / 30%); transform: rotate(45deg); }
-.box-map-page :global(.vehicle-map-marker.online i) { background: #00b42a; }
+.box-map-page :global(.vehicle-map-marker:not(.compact)) {
+  box-sizing: border-box;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 999px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.box-map-page :global(.vehicle-map-marker.charged i) { background: #0fc6c2; }
+.box-map-page :global(.vehicle-map-marker.parked i) { background: #ff9a2e; }
+.box-map-page :global(.vehicle-map-marker.driving i) { background: #00b42a; }
 .box-map-page :global(.vehicle-map-marker.charging i) { background: #165dff; }
 .box-map-page :global(.vehicle-map-marker.offline i) { background: #86909c; }
 .box-map-page :global(.vehicle-map-marker.compact) { position: relative; }
@@ -2324,7 +2401,8 @@ onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints
 .vehicle-order-route span { color: var(--color-text-3); }
 .vehicle-order-route b { color: var(--color-text-2); font-weight: 500; overflow-wrap: anywhere; }
 .box-map-page :global(.vehicle-map-marker) { transform-origin: center bottom; transition: transform .15s ease, box-shadow .15s ease; }
-.box-map-page :global(.vehicle-map-marker.selected) { transform: scale(1.15); outline: 3px solid rgb(22 93 255 / 28%); box-shadow: 0 3px 10px rgb(29 33 41 / 35%); }
+.box-map-page :global(.vehicle-map-marker.selected) { outline: 2px solid rgb(22 93 255 / 35%); box-shadow: 0 2px 7px rgb(29 33 41 / 32%); }
+.box-map-page :global(.vehicle-map-marker.compact.selected) { transform: scale(1.15); outline: 3px solid rgb(22 93 255 / 28%); box-shadow: 0 3px 10px rgb(29 33 41 / 35%); }
 
 .history-state { display: flex; flex: 1; min-height: 200px; align-items: center; justify-content: center; }
 .history-facts { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-bottom: 12px; color: var(--color-text-3); font-size: 12px; }.history-facts b { color: var(--color-text-1); }

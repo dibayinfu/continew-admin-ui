@@ -329,8 +329,8 @@ export async function collectorMapTransportTasksRequest<T>(): Promise<T> {
 }
 
 /** 箱体地图车辆图层：实时位置与车型档案保持两个独立请求。 */
-export async function collectorVehicleRuntimeRequest<T>(): Promise<T> {
-  const response = await collectorDaasFetch('/api/collector/vehicles/runtime')
+export async function collectorVehicleRuntimeRequest<T>(source: 'default' | 'map' = 'default'): Promise<T> {
+  const response = await collectorDaasFetch(source === 'map' ? '/api/collector/vehicles/map-runtime' : '/api/collector/vehicles/runtime')
   return await response.json() as T
 }
 

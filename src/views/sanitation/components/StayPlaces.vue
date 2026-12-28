@@ -158,7 +158,7 @@ function open(stop?:Stop, ongoing=false) {
   form.value = undefined
   visible.value = true
 }
-defineExpose({open})
+defineExpose({open, close})
 function close() { visible.value = false }
 function destroy() { version++; map?.destroy(); map=undefined; overlays=[] }
 onBeforeUnmount(destroy)

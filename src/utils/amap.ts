@@ -3,6 +3,7 @@ export interface AMapOverlay {
 }
 
 export interface AMapMarker {
+  setzIndex: (index: number) => void
   setMap: (map: AMapInstance | null) => void
   getPosition: () => { getLng: () => number, getLat: () => number }
   setPosition: (position: [number, number]) => void
@@ -39,7 +40,7 @@ export interface AMapInstance {
   destroy: () => void
   getZoom: () => number
   on: {
-    (event: 'click', handler: (event: { lnglat: { getLng: () => number, getLat: () => number } }) => void): void
+    (event: 'click' | 'dblclick', handler: (event: { lnglat: { getLng: () => number, getLat: () => number } }) => void): void
     (event: string, handler: () => void): void
   }
   /** 容器尺寸变化后通知地图重算（全屏切换时使用） */
@@ -55,6 +56,8 @@ export interface AMapNamespace {
   Marker: new (options: Record<string, unknown>) => AMapMarker
   MarkerCluster?: new (map: AMapInstance, points: Array<Record<string, unknown>>, options?: Record<string, unknown>) => AMapMarkerCluster
   MassMarks: new (data: Array<Record<string, unknown>>, options: Record<string, unknown>) => AMapMassMarks
+  Geocoder?: new (options: Record<string, unknown>) => { getAddress: (point: [number, number], callback: (status: string, result?: { regeocode?: { formattedAddress?: string } }) => void) => void }
+  Polygon: new (options: Record<string, unknown>) => AMapPolyline
   Circle: new (options: Record<string, unknown>) => AMapCircle
   Polyline: new (options: Record<string, unknown>) => AMapPolyline
   InfoWindow: new (options: Record<string, unknown>) => AMapInfoWindow

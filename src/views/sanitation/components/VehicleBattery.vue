@@ -20,6 +20,7 @@ import { loadVehicleBattery, type VehicleBattery } from '../vehicle-battery'
 
 const props = defineProps<{
   vehicle: { id: number, plateNumber: string, vinCode?: string | null }
+  sample?: VehicleBattery
   charging: boolean
   offline: boolean
 }>()
@@ -29,7 +30,12 @@ const failed = ref(false)
 const retry = ref(0)
 const low = computed(() => battery.value?.percent != null && battery.value.percent < 20)
 
-watch([() => props.vehicle, retry], async ([vehicle], previous, onCleanup) => {
+watch([() => props.vehicle, () => props.sample, retry], async ([vehicle, sample], previous, onCleanup) => {
+  if (sample) {
+    battery.value = sample
+    failed.value = loading.value = false
+    return
+  }
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   if (previous?.[0]?.id !== vehicle.id) battery.value = undefined

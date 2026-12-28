@@ -14,7 +14,7 @@ async function load(name, imports = {}) {
 }
 const fields = await load('orderFields.ts')
 const { accept, snapshot, systemData } = await load('system.ts', { './orderFields': fields })
-const { defaultDepartment, vehicleVins, pileName, gunLabel, billingPeriods } = fields
+const { defaultDepartment, vehicleVins, pileName, gunLabel } = fields
 const pile = '32010601351287'
 const range = { from: '2026-12-14', to: '2026-12-14' }
 const guns = ['A', 'B'].map((letter, i) => ({
@@ -41,8 +41,7 @@ test('机构和电桩过滤覆盖两把枪，汇总覆盖分页，保留分时�
   assert.equal(pileName(guns), '充电桩1号')
   assert.deepEqual(result.rows.slice(0, 2).map(gunLabel), ['A枪', 'B枪'])
   assert.equal(fields.soc(order), '0% → 10%')
-  assert.equal(billingPeriods(result.rows[0].periods)[0].service, 0.23)
-  assert.deepEqual(billingPeriods('bad'), [])
+  assert.deepEqual(JSON.parse(result.rows[0].periods), orders[0].periods)
 })
 test('VIN 只按龙安机构和完整车牌唯一匹配', () => {
   const record = { plateNumber: order.plate, organizationId: 506, vinCode: 'ABCDEFG1234567890' }

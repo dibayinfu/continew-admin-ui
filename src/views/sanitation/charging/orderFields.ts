@@ -27,19 +27,6 @@ export function soc(order: Order) {
   return order.start_soc == null && order.end_soc == null ? '—' : `${percent(order.start_soc)} → ${percent(order.end_soc)}`
 }
 
-export function billingPeriods(value?: string) {
-  try {
-    const periods = JSON.parse(value || '[]')
-    if (!Array.isArray(periods)) return []
-    return periods.filter(row => row && typeof row === 'object').map(row => ({
-      start: row.DetailStartTime, end: row.DetailEndTime, energy: row.DetailPower,
-      electricity: row.DetailElecMoney, service: row.DetailSeviceMoney ?? row.DetailServiceMoney,
-    }))
-  } catch {
-    return []
-  }
-}
-
 interface Fleet {
   id: number
   name: string

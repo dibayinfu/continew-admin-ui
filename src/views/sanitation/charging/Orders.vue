@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import ChargingDates from './ChargingDates.vue'
-import { billingPeriods, defaultDepartment, gunLabel, loadVehicleVins, pileName, soc } from './orderFields'
+import { defaultDepartment, gunLabel, loadVehicleVins, pileName, soc } from './orderFields'
 import { snapshot } from './system'
 import Shell from './Shell.vue'
 import { type Gun, type Order, type Totals, access, decimal, duration, mode, month, request, run, time } from './api'
@@ -143,7 +143,6 @@ function upload() {
     await load()
   })
 }
-const periods = computed(() => billingPeriods(detail.value?.periods))
 const fields = computed(() => {
   const d = detail.value
   if (!d) return {}
@@ -238,12 +237,6 @@ watch([access, mode, snapshot], () => {
         <h3>{{ title }}</h3>
         <dl class="charge-details"><template v-for="(v, k) in values" :key="k"><dt>{{ k }}</dt><dd>{{ v === '' ? '—' : v ?? '—' }}</dd></template></dl>
       </section>
-      <h3>分时计费</h3>
-      <a-table v-if="periods.length" :data="periods" :pagination="false" size="small" :scroll="{ x: 550 }" :columns="[
-        { title: '开始时间', dataIndex: 'start' }, { title: '结束时间', dataIndex: 'end' },
-        { title: '电量（度）', dataIndex: 'energy' }, { title: '电费（元）', dataIndex: 'electricity' }, { title: '服务费（元）', dataIndex: 'service' },
-      ]" />
-      <a-empty v-else description="该订单未提供分时计费明细" />
     </a-drawer>
   </Shell>
 </template>

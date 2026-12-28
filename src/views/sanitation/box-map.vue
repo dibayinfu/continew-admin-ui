@@ -592,9 +592,7 @@ interface VehicleRuntime {
   organizationName?: string | null
   vehicleModelId?: number | null
 }
-interface VehicleTypeItem { id?: number | string }
-interface VehicleTypeGroup { modelName?: string, vehicleList?: VehicleTypeItem[] }
-interface VehicleOrganization { modelVehicleList?: VehicleTypeGroup[], children?: VehicleOrganization[] }
+interface VehicleTypeItem { id: number, modelName: string }
 const vehicleStates = new Map([
   ['5', { key: 'driving', text: '行驶', color: 'green' }],
   ['3', { key: 'charging', text: '充电中', color: 'arcoblue' }],
@@ -2101,21 +2099,11 @@ function responseDataArray<T>(response: unknown): T[] {
 function isVehicleType(value: string | undefined): value is VehicleType {
   return VEHICLE_TYPES.includes(value as VehicleType)
 }
-function indexVehicleTypes(organizations: VehicleOrganization[]) {
+function indexVehicleTypes(items: VehicleTypeItem[]) {
   const indexed = new Map<number, VehicleType>()
-  const walk = (items: VehicleOrganization[]) => {
-    for (const organization of items) {
-      for (const group of organization.modelVehicleList || []) {
-        if (!isVehicleType(group.modelName)) continue
-        for (const vehicle of group.vehicleList || []) {
-          const id = Number(vehicle.id)
-          if (Number.isFinite(id)) indexed.set(id, group.modelName)
-        }
-      }
-      walk(organization.children || [])
-    }
+  for (const { id, modelName } of items) {
+    if (Number.isFinite(id) && isVehicleType(modelName)) indexed.set(id, modelName)
   }
-  walk(organizations)
   vehicleTypeById.value = indexed
 }
 async function loadVehicleTypes(force = false) {
@@ -2125,9 +2113,9 @@ async function loadVehicleTypes(force = false) {
   vehicleTypesLoading.value = true
   vehicleTypesError.value = false
   try {
-    const response = await collectorVehicleTypesRequest<unknown>()
+    const response = await collectorVehicleTypesRequest<unknown>('map')
     if (!Array.isArray((response as { data?: unknown } | null)?.data)) throw new Error('车型数据格式不正确')
-    indexVehicleTypes(responseDataArray<VehicleOrganization>(response))
+    indexVehicleTypes(responseDataArray<VehicleTypeItem>(response))
     vehicleTypesLoadedAt = Date.now()
   } catch (error) {
     vehicleTypesError.value = true

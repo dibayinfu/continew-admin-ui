@@ -20,7 +20,7 @@
             </div>
           </template>
         </a-popover>
-        <a-button key="mode" @click="switchMode">{{ demo ? '返回实时数据' : '查看示例' }}</a-button>
+        <a-button key="mode" :disabled="saving" @click="switchMode">{{ demo ? '返回实时数据' : '查看示例' }}</a-button>
         <a-button key="places" @click="openPlaces()">电子围栏</a-button>
         <a-button key="rules" type="primary" @click="openRules">规则设置</a-button>
       </div>
@@ -152,7 +152,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { IconExclamationCircle, IconLaunch } from '@arco-design/web-vue/es/icon'
 import StayPlaces from './components/StayPlaces.vue'
-import { staySeconds, stayLength, stayOrganization, clone, example, getStays, saveConfig, newRule, validate, vehicleTypes, demoFleet, getFleet, getOrganizations, demoOrganizations, type Organization,
+import { staySeconds, stayLength, stayOrganization, clone, example, getStayReport, StayAccessError, stayErrorMessage, saveConfig, newRule, validate, vehicleTypes, demoFleet, getFleet, demoOrganizations, type Organization,
   type Report, type Stop, type Config, type Rule, type Vehicle } from './vehicle-stays'
 
 const cases = [
@@ -222,16 +222,27 @@ function resetFilters() {
 }
 let timer: number
 let version = 0
+let lastSuccess = ''
+function clearUnauthorized(e: unknown) {
+  if (!(e instanceof StayAccessError)) return
+  version++
+  busy.value = false
+  data.value = undefined
+  owner.value = stayOrganization.value = 0
+  organizations.value = []
+  fleet.value = []
+  editing.value = rulesOpen.value = false
+  places.value?.close()
+  error.value = e.message
+}
 async function load(target=owner.value) {
   if (demo.value || (switching.value && target===owner.value)) return false
   const request = ++version
   busy.value = true
   try {
-    const d = await getStays(false,target)
+    const { report: d, choices } = await getStayReport(target)
     if (request !== version) return false
-    const choices = await getOrganizations()
-    if (request !== version) return false
-    if (!choices.some(o=>o.id===d.organizationId)) throw new Error('机构权限已变更')
+    lastSuccess = new Date().toLocaleString('zh-CN', { hour12: false })
     organizations.value = choices
     owner.value = stayOrganization.value = d.organizationId
     data.value = d
@@ -239,9 +250,10 @@ async function load(target=owner.value) {
     return true
   } catch (e) {
     if (request === version) {
-      error.value = e instanceof Error && /版本较旧|登录采集平台|无法访问该机构/.test(e.message) ? e.message : '采集服务未连接，可先查看示例。'
-      if (!switching.value) { data.value = undefined; owner.value=stayOrganization.value=0; organizations.value=[]; fleet.value=[] }
-      else Message.warning('切换机构失败，请检查机构权限或采集服务')
+      const message = stayErrorMessage(e)
+      if (e instanceof StayAccessError) clearUnauthorized(e)
+      else if (switching.value) Message.warning('切换机构失败，' + message)
+      else error.value = message + (data.value ? ' 正在显示上次成功查询的数据（' + lastSuccess + '）。' : '')
     }
     return false
   } finally { if (request === version) busy.value = false }
@@ -279,8 +291,10 @@ function switchMode() {
   error.value = fleetError.value = ''
   void load()
 }
-onMounted(() => { void load(); timer = window.setInterval(load,30000) })
-onBeforeUnmount(() => { window.clearInterval(timer) })
+onMounted(() => { void load(); timer = window.setInterval(() => {
+  if (!busy.value && !saving.value && !switching.value) void load()
+}, 30000) })
+onBeforeUnmount(() => { version++; modeVersion++; window.clearInterval(timer) })
 
 const places = ref<InstanceType<typeof StayPlaces>>()
 const rulesOpen = ref(false), editing = ref(false), saving = ref(false), existing = ref(false)
@@ -340,7 +354,11 @@ async function loadFleet() {
       fleet.value=result
       fleetError.value=result.length ? '' : '当前机构未获取到车辆'
     }
-  } catch { if (mode===modeVersion && owner.value===id) fleetError.value='车辆档案未加载，请检查采集平台登录状态' }
+  } catch (e) {
+    if (mode !== modeVersion || owner.value !== id) return
+    clearUnauthorized(e)
+    fleetError.value = stayErrorMessage(e)
+  }
 }
 function scopeText(r:Rule) {
   if (r.scope==='ALL') return '全部车辆'
@@ -367,7 +385,7 @@ async function persist(next:Config) {
     else { await saveConfig(next,owner.value); await load() }
     Message.success(demo.value ? '已更新示例配置，历史示例保持不变' : '已保存')
     return true
-  } catch (e) { Message.error(e instanceof Error ? e.message : '保存失败'); return false }
+  } catch (e) { clearUnauthorized(e); Message.error(stayErrorMessage(e)); return false }
   finally { saving.value=false }
 }
 async function submit() {

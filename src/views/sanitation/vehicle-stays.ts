@@ -28,6 +28,7 @@ export interface Stop {
   track?: Point[]
 }
 export interface Report {
+  organizations?: Organization[]
   organizationId: number
   config: Config
   monitoring: boolean
@@ -73,31 +74,50 @@ export function validate(config: Config) {
 }
 
 const endpoint = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '') + '/api/collector/vehicle-stays'
-export async function getOrganizations(): Promise<Organization[]> {
-  const response = await fetch(endpoint + '/organizations', { signal: AbortSignal.timeout(12000), cache:'no-store' })
-  if (!response.ok) throw new Error('无法获取机构列表')
-  return response.json()
+export class StayAccessError extends Error {}
+
+// 上游机构请求最多等待 20 秒，给代理和响应传输留出时间。
+async function request(path: string, label: string, init?: RequestInit) {
+  const response = await fetch(endpoint + path, { ...init, signal: AbortSignal.timeout(25000), cache: 'no-store' })
+  if (response.status === 401) throw new StayAccessError('请先登录采集平台，再选择机构。')
+  if (response.status === 403) throw new StayAccessError('当前账号无法访问该机构，请刷新机构列表。')
+  if (response.status === 409) throw new Error('配置已变更，请关闭设置并刷新后重试')
+  if (!response.ok) throw new Error(label + '失败（HTTP ' + response.status + '）')
+  return response
 }
-export async function getStays(activeOnly = false, organizationId?:number): Promise<Report> {
-  const response = await fetch(endpoint + '?activeOnly=' + activeOnly + (organizationId ? '&organizationId='+organizationId : ''), { signal: AbortSignal.timeout(10000), cache: 'no-store' })
-  if (response.status===401) throw new Error('请先登录采集平台，再选择机构。')
-  if (response.status===403) throw new Error('当前账号无法访问该机构，请刷新机构列表。')
-  if (!response.ok) throw new Error('请检查采集服务')
-  const result = await response.json()
-  if (!activeOnly && (!result.config?.rules || !result.organizationId)) throw new Error('采集服务版本较旧，请重启新版后端。')
+
+export function stayErrorMessage(e: unknown) {
+  if (e instanceof Error && e.name === 'TimeoutError') return '停留分析请求超时，请稍后重试。'
+  if (e instanceof TypeError) return '网络请求失败，请检查网络连接。'
+  if (e instanceof SyntaxError) return '停留分析接口返回的数据格式异常。'
+  return e instanceof Error ? e.message : '停留分析加载失败，请稍后重试。'
+}
+
+export async function getStays(activeOnly = false, organizationId?: number): Promise<Report> {
+  const response = await request('?activeOnly=' + activeOnly + (organizationId ? '&organizationId=' + organizationId : ''), '获取停留记录')
+  const result: Report = await response.json()
+  if (!activeOnly && (!result?.config?.rules || !result.organizationId)) throw new Error('采集服务版本较旧，请重启新版后端。')
+  if (!Array.isArray(result?.active) || (!activeOnly && !Array.isArray(result.history))) throw new SyntaxError()
+  if (organizationId && result.organizationId !== organizationId) throw new StayAccessError('机构权限已变更，请重新查询。')
   return result
 }
-export async function getFleet(organizationId:number): Promise<Vehicle[]> {
-  const response = await fetch(endpoint + '/fleet?organizationId='+organizationId, { signal: AbortSignal.timeout(12000) })
-  if (!response.ok) throw new Error('车辆档案未加载，请检查采集平台登录状态')
-  return response.json()
+
+export async function getStayReport(organizationId: number) {
+  const report = await getStays(false, organizationId)
+  // 兼容尚未随报表返回机构列表的后端。
+  const choices: Organization[] = report.organizations ?? await (await request('/organizations', '获取机构列表')).json()
+  if (!Array.isArray(choices)) throw new SyntaxError()
+  if (!choices.some(o => o.id === report.organizationId)) throw new StayAccessError('机构权限已变更，请重新查询。')
+  return { report, choices }
 }
-export async function saveConfig(config: Config, organizationId:number) {
-  const response = await fetch(endpoint + '?organizationId='+organizationId, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config), signal: AbortSignal.timeout(10000),
+
+export async function getFleet(organizationId: number): Promise<Vehicle[]> {
+  return (await request('/fleet?organizationId=' + organizationId, '加载车辆档案')).json()
+}
+export async function saveConfig(config: Config, organizationId: number) {
+  await request('?organizationId=' + organizationId, '保存配置', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
   })
-  if (response.status === 409) throw new Error('配置已变更，请关闭设置并刷新后重试')
-  if (!response.ok) throw new Error('保存失败，请检查规则和围栏')
 }
 export function staySeconds(s: Stop) {
   return Math.floor((+parseBeijingDateTime(s.last) - +parseBeijingDateTime(s.origin.time)) / 1000)

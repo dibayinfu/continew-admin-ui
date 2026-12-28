@@ -33,9 +33,10 @@
             <a-doption @click="openLogin()">登录</a-doption>
             <a-doption @click="openAiQueryLogs"><template #icon><icon-file /></template>AI 使用记录</a-doption>
             <a-doption @click="openTokenModal">Token</a-doption>
+            <a-doption @click="toggleParkingExample">{{ parkingExample ? '退出超时停留示例' : '超时停留示例' }}</a-doption>
             <a-doption @click="openRefreshSettings">刷新设置</a-doption>
             <a-doption @click="importVisible = true">导入 JSON</a-doption>
-            <a-doption v-if="selectedVehicle" @click="copyLocationLink">复制定位链接</a-doption>
+            <a-doption v-if="selectedVehicle && !exampleSelected" @click="copyLocationLink">复制定位链接</a-doption>
           </template>
         </a-dropdown>
       </a-space>
@@ -167,7 +168,7 @@
                       <tr v-for="item in overflowDurationRows(message.reply)" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td><b>{{ item.boxNo }}号</b></td><td :title="overflowLocation(item)">{{ item.pointName || '未匹配' }}</td><td>{{ formatResidenceDuration(item.durationMinutes!) }}</td><td>{{ item.fillLevel == null ? '未知' : `${Number(item.fillLevel.toFixed(2))}%` }}</td></tr>
                     </tbody></table>
                   </div>
-                  <p v-else class="ai-progress">{{ message.reply.overflowDuration.message || '当前区域没有满溢起点已知且符合条件的箱体。' }}</p>
+                  <p v-else class="ai-progress">{{ ('message' in message.reply.overflowDuration && message.reply.overflowDuration.message) || '当前区域没有满溢起点已知且符合条件的箱体。' }}</p>
                 </section>
                 <ul v-if="message.reply?.evidence?.length && !message.reply.boxAnalysis" class="ai-evidence"><li v-for="item in message.reply.evidence" :key="item">{{ item }}</li></ul>
                 <ul v-if="message.reply?.sources?.length" class="ai-sources">
@@ -371,28 +372,27 @@
             <div class="detail-heading">
               <a-tag :color="vehicleTypeOf(selectedVehicle) === '大勾臂车' ? 'cyan' : 'arcoblue'">{{ vehicleTypeOf(selectedVehicle) || '未分类' }}</a-tag>
               <a-tag :color="vehicleStatus(selectedVehicle).color">{{ vehicleStatus(selectedVehicle).text }}</a-tag>
-              <div class="box-detail-actions">
-                <a-tooltip v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :content="selectedVehicle.vinCode ? '电量曲线' : '缺少车架号，无法查询曲线'">
+              <div v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" class="box-detail-actions">
+                <a-tooltip :content="selectedVehicle.vinCode ? '电量曲线' : '缺少车架号，无法查询曲线'">
                   <span><a-button type="primary" size="mini" aria-label="电量曲线" :disabled="!selectedVehicle.vinCode" @click="vehicleHistoryOpen = true"><template #icon><BoxHistoryIcon type="battery" /></template></a-button></span>
                 </a-tooltip>
-                <a-tooltip content="复制定位链接"><a-button type="primary" size="mini" aria-label="复制定位链接" @click="copyLocationLink"><template #icon><icon-copy /></template></a-button></a-tooltip>
-                <a-tooltip content="高德打开"><a-button type="primary" size="mini" aria-label="高德打开" @click="openAmap"><template #icon><icon-location /></template></a-button></a-tooltip>
               </div>
             </div>
             <VehicleBattery v-if="vehicleTypeOf(selectedVehicle) !== '小三轮'" :key="selectedVehicle.id"
+              :sample="exampleSelected && parkingExample ? { percent: 65, recordTime: parkingExample.last.replace('T', ' ') } : undefined"
               :vehicle="selectedVehicle" :charging="vehicleStatus(selectedVehicle).key === 'charging'"
               :offline="vehicleStatus(selectedVehicle).key === 'offline'" />
             <div class="location-summary">
-              <div v-if="parkingDuration" class="residence-summary" :title="`从本标签页首次观测到车辆在 ${PARKING_RADIUS_METERS} 米范围内停留开始，超过 ${PARKING_THRESHOLD_MINUTES} 分钟后显示。离线时仅依据最后位置估算。`">
-                <span>停车时长（{{ vehicleStatus(selectedVehicle).key === 'offline' ? '离线估算' : '估算' }}）</span>
-                <b>{{ parkingDuration }}</b>
-              </div>
               <span class="section-label">驾驶员</span>
               <b>{{ selectedVehicleDriver || (vehicleDriverState === 'loading' ? '加载中…' : vehicleDriverState === 'error' ? '获取失败，请重新点击车辆重试' : '未绑定驾驶员') }}</b>
               <span class="section-label">位置</span>
               <b>{{ selectedVehicleLocation }}</b>
+              <div v-if="selectedStay" class="residence-summary">
+                <span>停留时长</span>
+                <b>{{ formatStayDuration(staySeconds(selectedStay) / 60) }}</b>
+              </div>
             </div>
-            <details v-if="vehicleTypeOf(selectedVehicle) === '小勾臂车'" :key="selectedVehicle.id" class="more-details vehicle-orders" :open="vehicleTasksExpanded" @toggle="vehicleTasksExpanded = ($event.target as HTMLDetailsElement).open">
+            <details v-if="vehicleTypeOf(selectedVehicle) === '小勾臂车'" :key="`orders-${selectedVehicle.id}`" class="more-details vehicle-orders" :open="vehicleTasksExpanded" @toggle="vehicleTasksExpanded = ($event.target as HTMLDetailsElement).open">
               <summary>今日运单（{{ selectedVehicleTasks.length }}）</summary>
               <div v-if="selectedVehicleTasks.length" class="vehicle-order-list">
                 <div v-for="(task, index) in selectedVehicleTasks" :key="String(task.id ?? index)" class="vehicle-order">
@@ -414,9 +414,14 @@
               </div>
               <div class="coordinate-block">
                 <span>原始坐标（WGS84）</span><code>{{ selectedVehicle.longitude }}, {{ selectedVehicle.latitude }}</code>
-                <span>地图坐标（GCJ-02）</span><code>{{ vehiclePoint(selectedVehicle).lng.toFixed(6) }}, {{ vehiclePoint(selectedVehicle).lat.toFixed(6) }}</code>
+                <div class="coordinate-title">
+                  <span>地图坐标（GCJ-02）</span>
+                  <a-button size="mini" type="outline" @click="openAmap">高德打开</a-button>
+                </div>
+                <code>{{ vehiclePoint(selectedVehicle).lng.toFixed(6) }}, {{ vehiclePoint(selectedVehicle).lat.toFixed(6) }}</code>
               </div>
             </details>
+            <a-button v-if="exampleSelected" size="small" @click="toggleParkingExample">退出超时停留示例</a-button>
           </div>
         </a-card>
 
@@ -499,7 +504,7 @@ import { Message } from '@arco-design/web-vue'
 import { useFullscreen } from '@vueuse/core'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import { useDevice } from '@/hooks'
-import { beijingDate, parseBeijingDateTime } from '@/utils/beijing-time'
+import { beijingDate, beijingDateTime, parseBeijingDateTime } from '@/utils/beijing-time'
 import { useAppStore, useUserStore } from '@/stores'
 import { type AMapInstance, type AMapMarker, type AMapMarkerCluster, type AMapMassMarks, loadAmapJsApi, loadAmapMarkerClusterer } from '@/utils/amap'
 import { daasAuth, collectorDaasFetch, collectorMapBoxesRequest, collectorMapPointsRequest, collectorMapTransportTasksRequest, collectorVehicleRuntimeRequest, collectorVehicleBasicInfoRequest, collectorVehicleTypesRequest, loadDataVisibility, getHiddenBigBoxDeviceNos, getHiddenBoxIds, saveSharedDaasToken } from '@/utils/daas'
@@ -526,7 +531,8 @@ defineOptions({ name: 'SanitationBoxMap' })
 const TRANSPORTING_STATUSES = new Set(['pending', 'accepted', 'collecting'])
 const COLLECTOR_API_BASE_URL = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')
 
-interface GcjPoint { lng: number, lat: number }
+import { toGcj, type GcjPoint } from '@/utils/stay-coordinate'
+import { stayOrganization, getStays, staySeconds, type Stop } from './vehicle-stays'
 type MapTheme = 'normal' | 'light' | 'blue'
 interface Box {
   big?: boolean
@@ -633,13 +639,9 @@ const mapFullscreenRef = ref<HTMLElement | null>(null)
 const appStore = useAppStore()
 const userStore = useUserStore()
 const { isDesktop } = useDevice()
-const { isFullscreen: isNativePageFullscreen, toggle: toggleNativePageFullscreen } = useFullscreen(pageFullscreenRef, {
-  onFullscreenChange: () => { nextTick(() => map?.resize()) },
-})
-const { isFullscreen: isNativeMapFullscreen, toggle: toggleNativeMapFullscreen } = useFullscreen(mapFullscreenRef, {
-  // 进入/退出全屏后地图容器尺寸变化，通知高德地图重算视口
-  onFullscreenChange: () => { nextTick(() => map?.resize()) },
-})
+const { isFullscreen: isNativePageFullscreen, toggle: toggleNativePageFullscreen } = useFullscreen(pageFullscreenRef)
+const { isFullscreen: isNativeMapFullscreen, toggle: toggleNativeMapFullscreen } = useFullscreen(mapFullscreenRef)
+watch([isNativePageFullscreen, isNativeMapFullscreen], () => nextTick(() => map?.resize()))
 // iOS Safari 和部分内嵌手机浏览器不支持元素 Fullscreen API。保留原生全屏，
 // 不可用时降级为 CSS 沉浸全屏，避免点击按钮没有任何反馈。
 const pageFallbackFullscreen = ref(false)
@@ -1213,11 +1215,15 @@ const vehicleTypeCounts = computed(() => {
   }
   return counts
 })
-const visibleVehicles = computed(() => vehicles.value.filter((vehicle) => {
-  const type = vehicleTypeById.value.get(vehicle.id)
-  return Boolean(type && enabledVehicleTypes.value.includes(type)
-    && Number.isFinite(Number(vehicle.longitude)) && Number.isFinite(Number(vehicle.latitude)))
-}))
+const visibleVehicles = computed(() => {
+  const list = vehicles.value.filter((vehicle) => {
+    const type = vehicleTypeById.value.get(vehicle.id)
+    return Boolean((alerts.value.has(vehicle.id) || (type && enabledVehicleTypes.value.includes(type)))
+      && Number.isFinite(Number(vehicle.longitude)) && Number.isFinite(Number(vehicle.latitude)))
+  })
+  if (parkingExample.value) list.push(exampleVehicle)
+  return list
+})
 const overflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'FULL').length)
 const nearOverflowCount = computed(() => visibleBoxes.value.filter((box) => box.mapStatus === 'NEAR').length)
 function validBoxPosition(box: Box) {
@@ -1288,16 +1294,6 @@ const matchedObjects = computed<MatchedObject[]>(() => {
   } catch { return [] }
 })
 const matchedVehiclePlates = computed(() => matchedObjects.value.filter((item) => isVehiclePlate(item.name)))
-
-function toGcj(lng: number, lat: number): GcjPoint {
-  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return { lng, lat }
-  const pi = Math.PI; const a = 6378245; const ee = 0.00669342162296594323
-  const transformLat = (x: number, y: number) => -100 + 2 * x + 3 * y + 0.2 * y ** 2 + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x)) + (20 * Math.sin(6 * x * pi) + 20 * Math.sin(2 * x * pi)) * 2 / 3 + (20 * Math.sin(y * pi) + 40 * Math.sin(y / 3 * pi)) * 2 / 3 + (160 * Math.sin(y / 12 * pi) + 320 * Math.sin(y * pi / 30)) * 2 / 3
-  const transformLng = (x: number, y: number) => 300 + x + 2 * y + 0.1 * x ** 2 + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x)) + (20 * Math.sin(6 * x * pi) + 20 * Math.sin(2 * x * pi)) * 2 / 3 + (20 * Math.sin(x * pi) + 40 * Math.sin(x / 3 * pi)) * 2 / 3 + (150 * Math.sin(x / 12 * pi) + 300 * Math.sin(x / 30 * pi)) * 2 / 3
-  const dLat = transformLat(lng - 105, lat - 35); const dLng = transformLng(lng - 105, lat - 35)
-  const radLat = lat / 180 * pi; const magic = 1 - ee * Math.sin(radLat) ** 2; const sqrtMagic = Math.sqrt(magic)
-  return { lng: lng + dLng * 180 / (a / sqrtMagic * Math.cos(radLat) * pi), lat: lat + dLat * 180 / (a * (1 - ee) / (magic * sqrtMagic) * pi) }
-}
 
 function markerTone(box: Box) { return box.mapStatus === 'FULL' ? 'overflow' : box.mapStatus === 'NEAR' ? 'warning' : '' }
 function isNewBox(box: Box) { return box.mapStatus !== 'FULL' && newBoxIds.value.has(box.id) }
@@ -1443,7 +1439,7 @@ async function renderHistoryTrack() {
   }
   historyData.value.pointVisits.forEach((visit, index) => {
     const position = toTrackGcj(visit.position); const marker = new historyAmap.Marker({ position: [position.lng, position.lat], content: historyContent(String(index + 1), 'visit'), offset: new historyAmap.Pixel(-14, -28), zIndex: 35 })
-    marker.setMap(historyMap); marker.on('click', () => focusHistoryVisit(visit)); historyOverlays.push(marker)
+    marker.setMap(historyMap ?? null); marker.on('click', () => focusHistoryVisit(visit)); historyOverlays.push(marker)
   })
   const markerOverlays = historyOverlays.filter((overlay): overlay is AMapMarker => 'on' in overlay)
   if (markerOverlays.length) historyMap.setFitView(markerOverlays, true, [60, 60, 60, 60])
@@ -1486,7 +1482,9 @@ function clearBoxOverlays() {
 function vehicleTypeClass(type: VehicleType) {
   return type === '小勾臂车' ? 'hook' : type === '大勾臂车' ? 'large' : 'tricycle'
 }
-function vehicleTypeOf(vehicle: VehicleRuntime) { return vehicleTypeById.value.get(vehicle.id) }
+function vehicleTypeOf(vehicle: VehicleRuntime): VehicleType | undefined {
+  return vehicle.id === exampleVehicle.id ? '小勾臂车' : vehicleTypeById.value.get(vehicle.id)
+}
 function vehicleStatus(vehicle: VehicleRuntime) {
   // 犀重实时列表的综合状态，空值不能转成数字 0（离线）。
   return vehicleStates.get(String(vehicle.vehicleState ?? '').trim()) ?? unknownVehicleState
@@ -1522,7 +1520,8 @@ function clearVehicleOverlays() {
 }
 function vehicleMarkerContent(vehicle: VehicleRuntime, selected = false) {
   const type = vehicleTypeOf(vehicle)
-  return `<div class="vehicle-map-marker ${vehicleTypeClass(type || '小三轮')} ${vehicleStatus(vehicle).key}${selected ? ' selected' : ''}"><i></i><span>${escapeHtml(vehicle.plateNumber || String(vehicle.id))}</span></div>`
+  const markerState = alerts.value.has(vehicle.id) ? 'stay-red' : vehicleStatus(vehicle).key
+  return `<div class="vehicle-map-marker ${vehicleTypeClass(type || '小三轮')} ${markerState}${selected ? ' selected' : ''}"><i></i><span>${escapeHtml(vehicle.plateNumber || String(vehicle.id))}</span></div>`
 }
 function tricycleMarkerContent(vehicle: VehicleRuntime, selected = false) {
   return `<div title="${escapeHtml(vehicle.plateNumber || vehicle.id)} · ${vehicleStatus(vehicle).text}" class="vehicle-map-marker tricycle compact ${vehicleStatus(vehicle).key}${selected ? ' selected' : ''}"><i></i><svg width="22" height="22" viewBox="0 0 40 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="25" r="2.7"/><circle cx="26" cy="25" r="2.7"/><circle cx="33" cy="25" r="2.7"/><path d="M7 22h27M4 22l2-11q.5-3 4-3h7l2 14M9 9l5 13M17 10h18l-2 12H18zM18 8h17l1 2H17zM20 14h12M4 15h5"/></svg></div>`
@@ -1571,67 +1570,52 @@ const selectedVehicleId = ref<number>()
 const vehicleHistoryOpen = ref(false)
 watch(selectedVehicleId, () => { vehicleHistoryOpen.value = false })
 const selectedVehicle = computed(() => visibleVehicles.value.find(vehicle => vehicle.id === selectedVehicleId.value))
-const PARKING_THRESHOLD_MINUTES = 20
-const PARKING_RADIUS_METERS = 30
-interface ParkingAnchor {
-  longitude: number
-  latitude: number
-  since: number
-}
-interface ParkingSnapshot {
-  at: number
-  anchors: Record<number, ParkingAnchor>
-}
-const parkingStorageKey = 'box-map:parking:v2'
-function readParkingSnapshot(): ParkingSnapshot {
-  try {
-    const data = JSON.parse(sessionStorage.getItem(parkingStorageKey) || 'null')
-    if (Number.isFinite(data?.at) && data.anchors && typeof data.anchors === 'object') return data
-  } catch { /* 禁用存储时只在内存中计时 */ }
-  return { at: 0, anchors: {} }
-}
-function nextParkingSnapshot(previous: ParkingSnapshot, fleet: VehicleRuntime[], now: number, intervalMinutes: number): ParkingSnapshot {
-  const anchors: Record<number, ParkingAnchor> = {}
-  // 允许一次请求的网络延迟，超过刷新周期后不跨缺失的快照累计。
-  const continuous = now >= previous.at && now - previous.at <= intervalMinutes * 60_000 + 30_000
-  for (const vehicle of fleet) {
-    if (vehicleTypeOf(vehicle) === '小三轮') continue
-    const longitude = Number(vehicle.longitude), latitude = Number(vehicle.latitude)
-    if (!longitude || !latitude || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) continue
-    const anchor = continuous && previous.anchors[vehicle.id]
-    if (anchor && Number.isFinite(anchor.since) && anchor.since > 0 && anchor.since <= previous.at) {
-      // 始终比较本次停留的起点，避免低速移动时每次位移都很小而累计停车时长。
-      const east = (longitude - anchor.longitude) * 111320 * Math.cos(anchor.latitude * Math.PI / 180)
-      const north = (latitude - anchor.latitude) * 111320
-      if (Math.hypot(east, north) <= PARKING_RADIUS_METERS) {
-        anchors[vehicle.id] = anchor
-        continue
-      }
-    }
-    anchors[vehicle.id] = { longitude, latitude, since: now }
+// 事例独立于实时车辆和告警缓存，使用负 ID，避免写入真实车辆档案或统计。
+const exampleVehicle: VehicleRuntime = { id: -1, plateNumber: '示例 01', vehicleState: 2, longitude: 114.102, latitude: 36.043 }
+const parkingExample = shallowRef<Stop>()
+const exampleSelected = computed(() => selectedVehicleId.value === exampleVehicle.id)
+const liveAlerts = shallowRef(new Map<number, Stop>())
+const alerts = computed(() => parkingExample.value
+  ? new Map(liveAlerts.value).set(exampleVehicle.id, parkingExample.value)
+  : liveAlerts.value)
+function toggleParkingExample() {
+  if (parkingExample.value) {
+    if (exampleSelected.value) closeVehicleInfo()
+    parkingExample.value = undefined
+    return
   }
-  return { at: now, anchors }
+  const now = new Date()
+  const { id, plateNumber: plate, longitude: lng, latitude: lat } = exampleVehicle
+  parkingExample.value = {
+    origin: { id, plate, lng, lat, type: '小勾臂车', driver: '张师傅', address: '村委会附近（模拟地点）',
+      time: beijingDateTime(new Date(now.getTime() - 32 * 60000)) },
+    last: beijingDateTime(now), minutes: 20, ruleId: 'example', ruleName: '超时停留示例',
+  }
+  openVehicleInfo(exampleVehicle)
 }
-const parkingSnapshot = shallowRef(readParkingSnapshot())
-watch(vehicles, (fleet) => {
-  parkingSnapshot.value = nextParkingSnapshot(parkingSnapshot.value, fleet, Date.now(), vehicleRefreshMinutes.value)
-  try { sessionStorage.setItem(parkingStorageKey, JSON.stringify(parkingSnapshot.value)) } catch { /* 继续使用内存 */ }
+const selectedStay = computed(() => selectedVehicle.value && alerts.value.get(selectedVehicle.value.id))
+let stayTimer: number | undefined
+watch(stayOrganization, () => {
+  liveAlerts.value = new Map()
+  void refreshAlerts()
 })
-function vehicleParkingDuration(vehicle: VehicleRuntime | undefined, snapshot: ParkingSnapshot) {
-  if (!vehicle) return ''
-  const type = vehicleTypeOf(vehicle)
-  if (type !== '小勾臂车' && type !== '大勾臂车') return ''
-  const anchor = snapshot.anchors[vehicle.id]
-  if (!anchor) return ''
-  const elapsed = snapshot.at - anchor.since
-  return elapsed > PARKING_THRESHOLD_MINUTES * 60_000 ? formatStayDuration(elapsed / 60_000) : ''
+async function refreshAlerts() {
+  const owner = stayOrganization.value
+  try {
+    const data = await getStays(true,owner)
+    if (disposed || owner!==stayOrganization.value) return
+    const next = new Map(data.active.map(stop => [stop.origin.id, stop]))
+    if (next.size || liveAlerts.value.size) liveAlerts.value = next
+  } catch {
+    if (owner===stayOrganization.value && liveAlerts.value.size) liveAlerts.value = new Map()
+  }
 }
-const parkingDuration = computed(() => vehicleParkingDuration(selectedVehicle.value, parkingSnapshot.value))
+
 const selectedVehicleLocation = ref('')
 const selectedVehicleBasicInfo = shallowRef<VehicleBasicInfo>()
 const vehicleDriverState = ref<'loading' | 'ready' | 'error'>('ready')
-const selectedVehicleDriver = computed(() => selectedVehicle.value ? vehicleDriverName(selectedVehicle.value, selectedVehicleBasicInfo.value) : '')
-const selectedVehicleTasks = computed(() => selectedVehicle.value ? vehicleTasks(selectedVehicle.value) : [])
+const selectedVehicleDriver = computed(() => exampleSelected.value ? parkingExample.value?.origin.driver : selectedVehicle.value ? vehicleDriverName(selectedVehicle.value, selectedVehicleBasicInfo.value) : '')
+const selectedVehicleTasks = computed(() => selectedVehicle.value && !exampleSelected.value ? vehicleTasks(selectedVehicle.value) : [])
 const vehicleTasksExpanded = ref(false)
 function vehicleTaskOrigin(task: TransportTask) {
   return transportTaskValue(task, 'originCollectionPointName', 'originTransferStationName', 'originPointName', 'startPointName', 'startAddress', 'originName', 'sourceName')
@@ -1651,6 +1635,11 @@ function closeVehicleInfo() {
 function loadSelectedVehicleDetails(vehicle: VehicleRuntime) {
   const infoKey = vehicleInfoKey(vehicle)
   activeVehicleInfoKey = infoKey
+  if (vehicle.id === exampleVehicle.id && parkingExample.value) {
+    selectedVehicleLocation.value = parkingExample.value.origin.address
+    vehicleDriverState.value = 'ready'
+    return
+  }
   const cached = vehicleAddressCache.get(vehicle.id)
   selectedVehicleLocation.value = cached?.coordinate === vehicleCoordinateKey(vehicle) ? cached.address : '位置解析中…'
   vehicleDriverState.value = 'loading'
@@ -1708,24 +1697,25 @@ function drawVehicleMarkers() {
   if (!map || !amap) return
   clearVehicleOverlays()
   // 车辆接口返回 WGS84 坐标，高德底图使用 GCJ-02。
-  const hookAndLargeVehicles = visibleVehicles.value.filter((vehicle) => vehicleTypeOf(vehicle) !== '小三轮')
-  const tricycles = visibleVehicles.value.filter((vehicle) => vehicleTypeOf(vehicle) === '小三轮')
+  const hookAndLargeVehicles = visibleVehicles.value.filter((vehicle) => vehicleTypeOf(vehicle) !== '小三轮' || alerts.value.has(vehicle.id))
+  const tricycles = visibleVehicles.value.filter((vehicle) => vehicleTypeOf(vehicle) === '小三轮' && !alerts.value.has(vehicle.id))
   vehicleMarkers = hookAndLargeVehicles.map((vehicle, index) => {
     const point = vehiclePoint(vehicle)
+    const zIndex = (alerts.value.has(vehicle.id) ? 10000 : 300) + index
     const marker = new amap!.Marker({
       position: [point.lng, point.lat],
       anchor: 'bottom-center',
       offset: new amap!.Pixel(0, 0),
       content: vehicleMarkerContent(vehicle),
       title: `${vehicle.plateNumber || vehicle.id} · ${vehicleTypeOf(vehicle) || '未分类'} · ${vehicleStatus(vehicle).text}`,
-      zIndex: 300 + index,
+      zIndex,
     })
     marker.on('click', () => {
-      focusVehicleMarker(marker, vehicleMarkerContent(vehicle), vehicleMarkerContent(vehicle, true), 300 + index)
+      focusVehicleMarker(marker, vehicleMarkerContent(vehicle), vehicleMarkerContent(vehicle, true), zIndex)
       openVehicleInfo(vehicle)
     })
     marker.setMap(map!)
-    if (selectedVehicleId.value === vehicle.id) focusVehicleMarker(marker, vehicleMarkerContent(vehicle), vehicleMarkerContent(vehicle, true), 300 + index)
+    if (selectedVehicleId.value === vehicle.id) focusVehicleMarker(marker, vehicleMarkerContent(vehicle), vehicleMarkerContent(vehicle, true), zIndex)
     return marker
   })
   const tricyclePoints: TricycleClusterPoint[] = tricycles.map((vehicle) => {
@@ -2018,7 +2008,7 @@ watch(displayedBigBoxes, () => {
   if (selectedBox.value?.big) syncSelectedBox(boxes.value)
 })
 watch([boxes, points, transportTasksByBoxNo, () => [...getHiddenBoxIds()]], () => drawMarkers(false))
-watch([vehicles, enabledVehicleTypes, vehicleTypeById], () => drawVehicleMarkers(), { deep: true })
+watch([vehicles, enabledVehicleTypes, vehicleTypeById, alerts], () => drawVehicleMarkers(), { deep: true })
 watch(mapTheme, (theme) => map?.setMapStyle(`amap://styles/${theme}`))
 watch(aiLayout, () => { void resizeMapAfterLayout() })
 async function loadBigBoxes() {
@@ -2180,6 +2170,8 @@ function setupVehicleRefreshTimer() {
   vehicleRefreshTimer = window.setInterval(() => { void loadVehicles(true) }, vehicleRefreshMinutes.value * 60_000)
 }
 onMounted(async () => {
+  void refreshAlerts()
+  stayTimer = window.setInterval(refreshAlerts, 30000)
   // 先读共享缓存（其它页面已更新的数据），再静默刷新云端
   const cachedBoxes = getCachedBoxes<Box>()
   const cachedPoints = getCachedPoints<CollectionPoint>()
@@ -2222,6 +2214,7 @@ onMounted(async () => {
     map = new amap.Map(mapRef.value, { zoom: 13, center: [114.1, 36.04], viewMode: '2D', mapStyle: `amap://styles/${mapTheme.value}`, resizeEnable: true, animateEnable: false, jogEnable: false })
     map.on('zoomend', syncMarkerMode)
     drawMarkers()
+    if (exampleSelected.value) openVehicleInfo(exampleVehicle)
     // 实时车辆请求可能早于地图初始化完成；地图就绪后主动绘制默认勾臂车图层。
     drawVehicleMarkers()
   } catch (error) { mapError.value = error instanceof Error ? error.message : '高德地图加载失败，请检查地图配置' }
@@ -2231,10 +2224,12 @@ onMounted(async () => {
   // 仅更新已加载驻留时间的显示，不会请求后端。
   residenceClockTimer = window.setInterval(() => { residenceNow.value = Date.now() }, 60 * 1000)
 })
-onBeforeUnmount(() => { disposed = true; stopAiResize(); offBoxes?.(); offPoints?.(); if (boxRefreshTimer) window.clearInterval(boxRefreshTimer); if (vehicleRefreshTimer) window.clearInterval(vehicleRefreshTimer); if (residenceClockTimer) window.clearInterval(residenceClockTimer); closeVehicleInfo(); clearBoxOverlays(); clearVehicleOverlays(); map?.destroy(); closeHistoryTrack() })
+onBeforeUnmount(() => { disposed = true; window.clearInterval(stayTimer); stopAiResize(); offBoxes?.(); offPoints?.(); if (boxRefreshTimer) window.clearInterval(boxRefreshTimer); if (vehicleRefreshTimer) window.clearInterval(vehicleRefreshTimer); if (residenceClockTimer) window.clearInterval(residenceClockTimer); closeVehicleInfo(); clearBoxOverlays(); clearVehicleOverlays(); map?.destroy(); closeHistoryTrack() })
 </script>
 
 <style scoped lang="scss">
+:global(.vehicle-map-marker.stay-red) { background: #d92d20 !important; }
+
 .box-map-page { min-height: calc(100vh - 112px); display: flex; flex-direction: column; gap: 16px; transition: padding-right .2s ease; }
 .box-map-page.ai-docked { padding-right: calc(var(--ai-panel-width) + 16px); }
 .box-map-page:fullscreen { width: 100%; height: 100%; min-height: 0; padding: 16px; overflow: auto; box-sizing: border-box; background: var(--color-bg-1); }

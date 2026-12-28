@@ -341,8 +341,8 @@ export async function collectorVehicleBasicInfoRequest<T>(plateNum: string): Pro
   return result
 }
 
-export async function collectorVehicleTypesRequest<T>(): Promise<T> {
-  const response = await collectorDaasFetch('/api/collector/vehicles/types')
+export async function collectorVehicleTypesRequest<T>(source: 'default' | 'map' = 'default'): Promise<T> {
+  const response = await collectorDaasFetch(source === 'map' ? '/api/collector/vehicles/map-types' : '/api/collector/vehicles/types')
   return await response.json() as T
 }
 

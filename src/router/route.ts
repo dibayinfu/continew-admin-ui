@@ -269,6 +269,7 @@ export const systemRoutes: RouteRecordRaw[] = [
         redirect: '/sanitation/overview',
         meta: { title: '其它原型', icon: 'folder', hidden: false },
         children: [
+          { path: '/sanitation/aiAssistant', alias: '/sanitation/boxMapAiRequirements', name: 'SanitationAiAssistant', component: () => import('@/views/sanitation/ai-assistant.vue'), meta: { title: 'AI助手', icon: 'file', hidden: false } },
           // ===== 主动安全（子菜单） =====
           {
             path: '/sanitation/safety',

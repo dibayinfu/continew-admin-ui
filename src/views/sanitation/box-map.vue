@@ -77,104 +77,27 @@
             <div class="ai-bubble">
               <a-spin v-if="message.loading" size="small" />
               <template v-else>
-                <p v-if="message.progress" class="ai-progress">{{ message.progress }}</p>
-                <p v-if="message.reply?.answer || message.content">{{ displayAiAnswer(message) }}</p>
-                <WeatherCard v-if="message.reply?.weather" :weather="message.reply.weather" />
-                <BoxMetricCard v-if="message.reply?.boxAnalysis?.metric" :analysis="message.reply.boxAnalysis" />
-                <BoxAnalysisCard v-else-if="message.reply?.boxAnalysis" :analysis="message.reply.boxAnalysis" />
-                <details v-if="message.reply?.boxAnalysis && aiAnalysisText(message)" class="ai-text-analysis">
-                  <summary>查看文字分析</summary>
-                  <p>{{ aiAnalysisText(message) }}</p>
-                </details>
+                <p v-if="message.role === 'user'">{{ message.content }}</p>
+                <template v-else>
+                  <p v-if="message.progress && !message.content && !message.blocks?.length && !message.failed" class="ai-progress">{{ message.progress }}</p>
+                  <AiAnswerBody :content="message.content" :blocks="message.blocks" :question="message.question || ''" @focus="focusAiBox" />
+                  <p v-if="message.failed" class="ai-progress">{{ message.progress }}</p>
+                  <span v-else-if="message.streaming && (message.content || message.blocks?.length)" class="ai-writing" aria-label="生成中"></span>
+                </template>
                 <section v-if="message.reply?.dispatchGuide" class="ai-dispatch-guide">
-                  <header><div><b>{{ message.reply.dispatchGuide.title }}</b><span>仅供人工决策参考，不会创建或修改业务单据</span></div><a-tag color="orange">需人工执行</a-tag></header>
+                  <header><div><b>{{ message.reply.dispatchGuide.title }}</b><span>未派车，未创建运单</span></div><a-tag color="orange">人工确认</a-tag></header>
                   <div v-if="message.reply.dispatchGuide.targetBoxes.length" class="ai-guide-row"><span>处理对象</span><div><button v-for="boxNo in message.reply.dispatchGuide.targetBoxes" :key="boxNo" type="button" @click="focusAiBox(boxNo)">{{ boxNo }} 号箱</button></div></div>
                   <div v-if="message.reply.dispatchGuide.suggestedOrder.length" class="ai-guide-row"><span>建议顺序</span><p>{{ message.reply.dispatchGuide.suggestedOrder.join(' → ') }}</p></div>
                   <div v-if="message.reply.dispatchGuide.suggestedVehicles.length" class="ai-guide-row"><span>建议资源</span><p>{{ message.reply.dispatchGuide.suggestedVehicles.join('；') }}</p></div>
+                  <details><summary>依据与核查事项</summary>
                   <div v-if="message.reply.dispatchGuide.rationale.length" class="ai-guide-row"><span>建议依据</span><p>{{ message.reply.dispatchGuide.rationale.join('；') }}</p></div>
                   <div v-if="message.reply.dispatchGuide.risks.length" class="ai-guide-risks"><b>核查提示</b><ul><li v-for="item in message.reply.dispatchGuide.risks" :key="item">{{ item }}</li></ul></div>
-                  <footer>{{ message.reply.dispatchGuide.nextStep }}</footer>
+                  <footer>{{ message.reply.dispatchGuide.nextStep }}</footer></details>
                 </section>
-                <section v-if="message.reply?.priorityRanking?.length" class="ai-priority-ranking">
-                  <header><div><b>{{ message.reply.visualization?.title || '优先清运排名' }}</b><span>由装载率、满溢时长、停留时长三项综合评分得出</span></div><em>满分 100</em></header>
-                  <div v-if="message.reply.visualization?.type !== 'bar'" class="ai-priority-table-wrap">
-                    <table class="ai-priority-table">
-                      <thead><tr><th>排名</th><th>箱体</th><th>收集点</th><th>综合评分</th></tr></thead>
-                      <tbody>
-                        <tr v-for="(item, index) in message.reply.priorityRanking" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)">
-                          <td><span class="ai-priority-rank">{{ index + 1 }}</span></td>
-                          <td><b>{{ item.boxNo }} 号箱</b></td>
-                          <td :title="[item.townshipName, item.villageName, item.pointName].filter(Boolean).join(' · ')">{{ [item.townshipName, item.villageName, item.pointName].filter(Boolean).join(' · ') || '未匹配收集点' }}</td>
-                          <td><strong>{{ formatPriorityScore(item.priorityScore) }}<em>分</em></strong></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <div v-else class="ai-priority-bar-chart">
-                    <div v-for="item in message.reply.priorityRanking" :key="item.boxNo" class="ai-priority-bar-row ai-focus-row" @click="focusAiBox(item.boxNo)">
-                      <span>{{ item.boxNo }}号</span><i><b :style="{ width: `${Math.max(0, Math.min(100, Number(item.priorityScore) || 0))}%` }"></b></i><em>{{ formatPriorityScore(item.priorityScore) }}</em>
-                    </div>
-                  </div>
-                </section>
-                <section v-if="message.reply?.boxList?.items?.length" class="ai-transport-visualization">
-                  <header><div><b>{{ message.reply.visualization?.title || '箱体明细' }}</b><span>按乡镇、村庄、箱号排列；不含综合评分</span></div><span>共 {{ message.reply.boxList.totalCount ?? message.reply.boxList.items.length }} 个</span></header>
-                  <div class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-box-list-table"><thead><tr><th>乡镇</th><th>村庄</th><th>箱号</th><th>收集点</th><th>装载率</th></tr></thead><tbody>
-                      <tr v-for="item in message.reply.boxList.items" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td>{{ item.townshipName || '未归属' }}</td><td>{{ item.villageName || '未归属' }}</td><td><b>{{ item.boxNo }}号</b></td><td>{{ item.pointName || '未匹配收集点' }}</td><td>{{ Math.round(item.fillLevel) }}%</td></tr>
-                    </tbody></table>
-                  </div>
-                  <div v-if="message.reply.boxList.truncated" class="ai-data-unavailable"><b>明细仅展示 {{ message.reply.boxList.returnedCount }} / {{ message.reply.boxList.totalCount }} 个</b><span>请缩小乡镇、村庄范围后继续查询。</span></div>
-                </section>
-                <section v-if="message.reply?.transportMetrics" class="ai-transport-visualization">
-                  <header><b>{{ message.reply.visualization?.title || '运单指标' }}</b><span>{{ message.reply.transportMetrics.startDate }} ～ {{ message.reply.transportMetrics.endDate }}</span></header>
-                  <div v-if="message.reply.visualization?.type === 'metric'" class="ai-transport-metrics">
-                    <span><small>运单数量</small><b>{{ message.reply.transportMetrics.taskCount }}<em>单</em></b></span>
-                    <span><small>收运量</small><b>{{ formatTransportValue(message.reply.transportMetrics.garbageWeightTon, 'garbageWeightTon') }}<em>吨</em></b></span>
-                  </div>
-                  <div v-else-if="message.reply.visualization?.type === 'table'" class="ai-transport-table-wrap">
-                    <table class="ai-transport-table"><thead><tr><th>{{ transportDimensionLabel(message.reply.transportMetrics.groupBy) }}</th><th>运单数量</th><th>收运量</th></tr></thead><tbody>
-                      <tr v-for="item in message.reply.transportMetrics.rows" :key="item.dimension"><td>{{ item.dimension }}</td><td>{{ item.taskCount }} 单</td><td>{{ formatTransportValue(item.garbageWeightTon, 'garbageWeightTon') }} 吨</td></tr>
-                    </tbody></table>
-                  </div>
-                  <div v-else-if="message.reply.visualization?.type === 'line'" class="ai-transport-line-chart">
-                    <svg viewBox="0 0 300 96" preserveAspectRatio="none" role="img" :aria-label="message.reply.visualization.title"><polyline :points="transportLinePoints(message.reply.transportMetrics.rows, message.reply.visualization.valueField)" /></svg>
-                    <div class="ai-transport-line-labels"><span>{{ message.reply.transportMetrics.rows[0]?.dimension }}</span><span>{{ message.reply.transportMetrics.rows[message.reply.transportMetrics.rows.length - 1]?.dimension }}</span></div>
-                  </div>
-                  <div v-else class="ai-transport-bars">
-                    <div v-for="item in message.reply.transportMetrics.rows" :key="item.dimension" class="ai-transport-bar-row"><span>{{ item.dimension }}</span><i><b :style="{ width: `${transportBarWidth(item, message.reply.transportMetrics.rows, message.reply.visualization?.valueField)}%` }"></b></i><em>{{ formatTransportValue(transportMetricValue(item, message.reply.visualization?.valueField), message.reply.visualization?.valueField) }}</em></div>
-                  </div>
-                </section>
-                <section v-if="message.reply?.residenceDuration" class="ai-transport-visualization">
-                  <header><b>停留较久的箱体</b><span>按停留时长降序<span v-if="message.reply.residenceDuration.minDurationHours"> · 至少 {{ message.reply.residenceDuration.minDurationHours }} 小时</span></span></header>
-                  <div v-if="message.reply.residenceDuration.items?.length" class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>停留时长</th><th>装载率</th></tr></thead><tbody>
-                      <tr v-for="item in message.reply.residenceDuration.items" :key="item.boxId" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td><b>{{ item.boxNo }}号</b></td><td :title="[item.townshipName, item.villageName, item.pointName].filter(Boolean).join(' · ')">{{ item.pointName || '未匹配' }}</td><td>{{ formatResidenceDuration(item.durationMinutes) }}</td><td>{{ item.fillLevel == null ? '未知' : `${Number(item.fillLevel.toFixed(2))}%` }}</td></tr>
-                    </tbody></table>
-                  </div>
-                  <p v-else class="ai-progress">{{ message.reply.residenceDuration.message || '当前区域没有符合条件且停留起点已知的箱体。' }}</p>
-                  <div v-if="message.reply.residenceDuration.unknownCount" class="ai-data-unavailable"><span>{{ message.reply.residenceDuration.unknownCount }} 个箱体的停留起点缺失，未参与排序。</span></div>
-                  <span class="ai-progress" v-if="message.reply.residenceDuration.truncated">展示前 {{ message.reply.residenceDuration.returnedCount }} / {{ message.reply.residenceDuration.totalCount }} 个箱体。</span>
-                  <span class="ai-progress">停留时间长不直接代表异常或需要清运。</span>
-                </section>
-                <section v-if="message.reply?.boxStatistics" class="ai-transport-visualization">
-                  <header><b>{{ message.reply.visualization?.title || '箱体数量统计' }}</b><span>{{ message.reply.boxStatistics.scope || 'all' }}</span></header>
-                  <div class="ai-transport-metrics"><span><small>精确数量</small><b>{{ message.reply.boxStatistics.totalCount ?? 0 }}<em>个</em></b></span></div>
-                  <div v-if="message.reply.boxStatistics.groups?.length" class="ai-transport-bars"><div v-for="item in message.reply.boxStatistics.groups" :key="item.dimension" class="ai-transport-bar-row"><span>{{ item.dimension }}</span><i><b :style="{ width: `${statisticsBarWidth(item.count, message.reply.boxStatistics.groups)}%` }"></b></i><em>{{ item.count }}</em></div></div>
-                </section>
-                <section v-if="message.reply?.overflowDuration" class="ai-transport-visualization">
-                  <header><b>持续满溢箱体</b><span>按满溢时长降序</span></header>
-                  <div v-if="hasOverflowDurationData(message.reply)" class="ai-transport-table-wrap">
-                    <table class="ai-transport-table ai-residence-table"><thead><tr><th>箱号</th><th>收集点</th><th>满溢时长</th><th>装载率</th></tr></thead><tbody>
-                      <tr v-for="item in overflowDurationRows(message.reply)" :key="item.boxNo" class="ai-focus-row" @click="focusAiBox(item.boxNo)"><td><b>{{ item.boxNo }}号</b></td><td :title="overflowLocation(item)">{{ item.pointName || '未匹配' }}</td><td>{{ formatResidenceDuration(item.durationMinutes!) }}</td><td>{{ item.fillLevel == null ? '未知' : `${Number(item.fillLevel.toFixed(2))}%` }}</td></tr>
-                    </tbody></table>
-                  </div>
-                  <p v-else class="ai-progress">{{ ('message' in message.reply.overflowDuration && message.reply.overflowDuration.message) || '当前区域没有满溢起点已知且符合条件的箱体。' }}</p>
-                </section>
-                <ul v-if="message.reply?.evidence?.length && !message.reply.boxAnalysis" class="ai-evidence"><li v-for="item in message.reply.evidence" :key="item">{{ item }}</li></ul>
                 <ul v-if="message.reply?.sources?.length" class="ai-sources">
                   <li v-for="item in message.reply.sources" :key="item.url"><a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title || item.url }}</a></li>
                 </ul>
-                <div v-if="message.reply" class="ai-message-footer"><span v-if="message.reply.totalDurationMs !== undefined">查询 {{ formatAiSeconds(message.reply.queryDurationMs) }} · AI {{ formatAiSeconds(message.reply.aiDurationMs) }} · 总计 {{ formatAiSeconds(message.reply.totalDurationMs) }}</span><div class="ai-message-actions"><a-tooltip content="复制结果"><a-button size="mini" type="text" aria-label="复制结果" @click="copyAiResult(message)"><template #icon><icon-copy /></template></a-button></a-tooltip><a-button v-if="message.reply.mapActions?.length" size="mini" type="text" @click="applyAiActions(message.reply.mapActions)">在地图查看</a-button></div></div>
+                <div v-if="message.reply" class="ai-message-footer"><span v-if="message.reply.totalDurationMs !== undefined">用时 {{ formatAiSeconds(message.reply.totalDurationMs) }}</span><div class="ai-message-actions"><a-tooltip content="复制结果"><a-button size="mini" type="text" aria-label="复制结果" @click="copyAiResult(message)"><template #icon><icon-copy /></template></a-button></a-tooltip><a-button v-if="message.reply.mapActions?.length" size="mini" type="text" @click="applyAiActions(message.reply.mapActions)">在地图查看</a-button></div></div>
               </template>
             </div>
           </div>
@@ -509,18 +432,16 @@ import { useAppStore, useUserStore } from '@/stores'
 import { type AMapInstance, type AMapMarker, type AMapMarkerCluster, type AMapMassMarks, loadAmapJsApi, loadAmapMarkerClusterer } from '@/utils/amap'
 import { daasAuth, collectorDaasFetch, collectorMapBoxesRequest, collectorMapPointsRequest, collectorMapTransportTasksRequest, collectorVehicleRuntimeRequest, collectorVehicleBasicInfoRequest, collectorVehicleTypesRequest, loadDataVisibility, getHiddenBigBoxDeviceNos, getHiddenBoxIds, saveSharedDaasToken } from '@/utils/daas'
 import { getCachedBoxes, getCachedPoints, saveCachedBoxes, saveCachedPoints, subscribeBoxesUpdated, subscribePointsUpdated } from './sbg-store'
-import { createAiConversationId, formatBoxAnalysisSummary, type AiMapAction, type AiShortcutIntent, type AiOverflowDurationItem, type AiQueryContext, type AiReply, type AiTransportMetricRow, queryBoxMapAssistantStream } from './box-map-ai'
+import { createAiConversationId, type AiCardBlock, type AiMapAction, type AiShortcutIntent, type AiQueryContext, type AiReply, queryBoxMapAssistantStream } from './box-map-ai'
 
 import BoxHistoryToolbar from './components/BoxHistoryToolbar.vue'
 import BoxHistoryIcon from './components/BoxHistoryIcon.vue'
 import { loadOfficialBoxTrack, type HistoryTrackPoint, type HistoryPointVisit, type HistoryTrackResponse } from './box-history-api'
 import type { BoxHistoryTimeRange, BoxHistoryMetric, BoxHistoryDays, BoxHistoryView } from './box-history-metrics'
 import VehicleBattery from './components/VehicleBattery.vue'
-import WeatherCard from './components/WeatherCard.vue'
+import AiAnswerBody from './components/AiAnswerBody.vue'
 
 // 图表与弹窗只在打开时下载，避免 ECharts 进入地图首屏依赖。
-const BoxAnalysisCard = defineAsyncComponent(() => import('./components/BoxAnalysisCard.vue'))
-const BoxMetricCard = defineAsyncComponent(() => import('./components/BoxMetricCard.vue'))
 const BoxFillTrend = defineAsyncComponent(() => import('./components/BoxFillTrend.vue'))
 const BoxHistoryCurves = defineAsyncComponent(() => import('./components/BoxHistoryCurves.vue'))
 const BoxCreateTaskDialog = defineAsyncComponent(() => import('./components/BoxCreateTaskDialog.vue'))
@@ -767,27 +688,20 @@ const aiContextLabels = computed(() => {
   labels.push(`${visibleBoxes.value.length} 个箱体`)
   return labels
 })
-type AiMessage = { id: number, role: 'user' | 'assistant', content: string, loading?: boolean, progress?: string, reply?: AiReply }
+type AiMessage = { question?: string, blocks?: AiCardBlock[], streaming?: boolean, failed?: boolean, id: number, role: 'user' | 'assistant', content: string, loading?: boolean, progress?: string, reply?: AiReply }
 function initialAiMessages(): AiMessage[] {
-  return [{ id: Date.now(), role: 'assistant', content: '我是 AI助手。可分析箱体调度，也可回答通用问题；实时公开信息会附上来源。' }]
+  return [{ id: Date.now(), role: 'assistant', content: '想先清哪几箱？也可以选中箱体，查看装载率、温度或电量。' }]
 }
 const aiMessages = ref<AiMessage[]>(initialAiMessages())
-function displayAiAnswer(message: AiMessage) {
-  if (message.reply?.boxAnalysis) return formatBoxAnalysisSummary(message.reply.boxAnalysis)
-  return message.reply?.structured?.conclusion || message.reply?.answer || message.content
-}
 function formatResidenceDuration(minutes: number) {
   if (minutes >= 1440) return `${Math.floor(minutes / 1440)}天${Math.floor(minutes % 1440 / 60)}小时`
   if (minutes >= 60) return `${Math.floor(minutes / 60)}小时${minutes % 60}分钟`
   return `${minutes}分钟`
 }
-function aiAnalysisText(message: AiMessage) {
-  return message.reply?.answer || message.reply?.structured?.conclusion || ''
-}
 function aiResultText(message: AiMessage) {
   const reply = message.reply
   if (!reply) return message.content
-  const lines = [displayAiAnswer(message)]
+  const lines = [message.content]
   if (reply.boxList?.items?.length) {
     lines.push(`箱体明细（共 ${reply.boxList.totalCount ?? reply.boxList.items.length} 个）：`)
     reply.boxList.items.forEach(item => lines.push(`${item.townshipName || '未归属'}｜${item.villageName || '未归属'}｜${item.boxNo}号｜${item.pointName || '未匹配收集点'}｜装载率 ${Math.round(item.fillLevel)}%`))
@@ -800,6 +714,12 @@ function aiResultText(message: AiMessage) {
     lines.push('综合评分排名：')
     reply.priorityRanking.forEach((item, index) => lines.push(`${index + 1}. ${item.boxNo}号｜${[item.townshipName, item.villageName, item.pointName].filter(Boolean).join('｜')}｜${formatPriorityScore(item.priorityScore)}分`))
   }
+  reply.overflowDuration?.items?.forEach(item => {
+    if (item.durationMinutes != null) lines.push(`${item.boxNo}号｜${item.pointName || '未匹配'}｜满溢 ${formatResidenceDuration(item.durationMinutes)}`)
+  })
+  reply.transportMetrics?.rows?.forEach(item => lines.push(`${item.dimension}｜${item.taskCount} 单｜${item.garbageWeightTon} 吨`))
+  reply.boxStatistics?.groups?.forEach(item => lines.push(`${item.dimension}｜${item.count} 个`))
+  reply.weather?.forecast?.forEach(day => lines.push(`${day.date}｜${day.condition}｜${day.minTemperature ?? '—'}～${day.maxTemperature ?? '—'}℃`))
   if (reply.evidence?.length && !reply.boxAnalysis) lines.push('数据说明：', ...reply.evidence.map(item => `- ${item}`))
   return lines.filter(Boolean).join('\n')
 }
@@ -996,11 +916,7 @@ function selectTownship(val: string) {
   villageFilter.value = ''
 }
 
-function aiContext(singleBox = false): AiRequestContext {
-  const snapshots = (singleBox ? [] : visibleBoxes.value).map((box) => {
-    const area = boxAreas.get(box.id)
-    return { id: box.id, containerNo: box.containerNo, containerName: box.containerName, fillLevel: box.fillLevel, overflowStatus: box.mapStatus === 'FULL' ? 1 : 0, onlineStatus: box.onlineStatus, township: area?.township || '', village: area?.village || '', reportTime: box.reportTime }
-  })
+function aiContext(): AiRequestContext {
   return {
     selectedBoxNo: selectedBox.value?.containerNo,
     scope: {
@@ -1010,7 +926,7 @@ function aiContext(singleBox = false): AiRequestContext {
       transportingOnly: transportingOnly.value || undefined,
       visibleBoxCount: visibleBoxes.value.length,
     },
-    boxes: snapshots,
+    boxes: [],
     operatorName: userStore.nickname || userStore.username || undefined,
   }
 }
@@ -1034,35 +950,9 @@ async function loadAiQueryLogs(page = aiLogPage.value) {
 }
 function onAiLogPageChange(page: number) { void loadAiQueryLogs(page - 1) }
 function formatPriorityScore(value: number) {
-  return String(Math.round(Number(value || 0)))
+  return Number.isFinite(value) ? String(Number(value.toFixed(2))) : '未知'
 }
-function transportDimensionLabel(groupBy: string) {
-  return ({ DAY: '日期', TOWNSHIP: '乡镇', VEHICLE: '车辆' } as Record<string, string>)[groupBy] || '指标'
-}
-function transportMetricValue(row: AiTransportMetricRow, field?: string) {
-  return Number(field === 'garbageWeightTon' ? row.garbageWeightTon : row.taskCount) || 0
-}
-function formatTransportValue(value: number, field?: string) {
-  const numeric = Number(value) || 0
-  return field === 'garbageWeightTon' ? numeric.toFixed(2).replace(/\.00$/, '') : String(Math.round(numeric))
-}
-function statisticsBarWidth(value: number, rows?: Array<{ count: number }>) { const max = Math.max(...(rows || []).map(item => item.count), 1); return Math.max(4, Math.round(value / max * 100)) }
-function formatMinutes(value?: number) { if (value === undefined || value === null) return '起始时间待补齐'; const hours = Math.floor(value / 60); return hours ? `${hours}小时${value % 60}分` : `${value}分` }
 function formatAiSeconds(milliseconds?: number) { return `${((Number(milliseconds) || 0) / 1000).toFixed(1)} 秒` }
-function overflowDurationRows(reply: AiReply) { return (reply.overflowDuration?.items || []).filter(item => item.durationMinutes !== undefined && item.durationMinutes !== null) }
-function hasOverflowDurationData(reply: AiReply) { return overflowDurationRows(reply).length > 0 }
-function overflowLocation(item: AiOverflowDurationItem) { return [item.townshipName, item.villageName, item.pointName].filter(Boolean).join(' · ') || '未匹配收集点' }
-function transportBarWidth(row: AiTransportMetricRow, rows: AiTransportMetricRow[], field?: string) {
-  const maximum = Math.max(...rows.map((item) => transportMetricValue(item, field)), 1)
-  return Math.max(4, Math.round(transportMetricValue(row, field) / maximum * 100))
-}
-function transportLinePoints(rows: AiTransportMetricRow[], field?: string) {
-  if (!rows.length) return ''
-  if (rows.length === 1) return '0,48 300,48'
-  const values = rows.map((row) => transportMetricValue(row, field))
-  const maximum = Math.max(...values, 1)
-  return values.map((value, index) => `${index / (values.length - 1) * 300},${88 - value / maximum * 76}`).join(' ')
-}
 function submitAiOnEnter(event: KeyboardEvent) {
   // 中文输入法确认候选词同样会触发 Enter，不能当作发送。
   if (event.isComposing) return
@@ -1117,39 +1007,75 @@ async function askAi(question: string, intent?: AiShortcutIntent) {
   const text = question.trim()
   if (!text || aiLoading.value) return
   // 点击时固定目标，后续地图选中态变化不会改变本轮分析对象。
-  const context = aiContext(Boolean(intent))
+  const context = aiContext()
   if (intent) { context.intent = intent; if (['analyze_box', 'box_temperature', 'box_battery'].includes(intent)) context.targetBoxNo = context.selectedBoxNo }
   aiQuestion.value = ''
   aiMessages.value.push({ id: Date.now(), role: 'user', content: text })
   // 必须是 reactive：流式事件到来时才能立即刷新同一个气泡，而非停留在 loading 状态。
-  const pending = reactive({ id: Date.now() + 1, role: 'assistant' as const, content: '', loading: true, progress: '' })
+  const pending = reactive<AiMessage>({ id: Date.now() + 1, role: 'assistant', question: text,
+    blocks: [], streaming: true, content: '', progress: '正在查询…' })
   aiMessages.value.push(pending)
   aiLoading.value = true
   const request = new AbortController()
   activeAiRequest = request
   await nextTick()
-  aiMessagesRef.value?.scrollTo({ top: aiMessagesRef.value.scrollHeight, behavior: 'smooth' })
+  const list = aiMessagesRef.value
+  if (list) list.scrollTop = list.scrollHeight
+  let follow = true
+  let previousTop = list?.scrollTop ?? 0
+  const trackScroll = () => {
+    if (!list) return
+    if (list.scrollTop < previousTop - 2) follow = false
+    else if (list.scrollHeight - list.scrollTop - list.clientHeight < 24) follow = true
+    previousTop = list.scrollTop
+  }
+  function followAnswer() {
+    if (!list || !follow || activeAiRequest !== request) return
+    const bubble = list.lastElementChild
+    if (!bubble) return
+    // 长回答最多滚到首句，避免未读的结果被推到视口上方。
+    const top = list.scrollTop + bubble.getBoundingClientRect().top - list.getBoundingClientRect().top - 10
+    if (top >= list.scrollTop) list.scrollTop = Math.min(top, list.scrollHeight - list.clientHeight)
+  }
+  const observer = new ResizeObserver(followAnswer)
+  if (list?.lastElementChild) {
+    observer.observe(list.lastElementChild)
+    list.addEventListener('scroll', trackScroll, { passive: true })
+  }
+  const current = () => !request.signal.aborted && activeAiRequest === request
   try {
-    Object.assign(pending, { loading: false, progress: '正在理解问题并选择数据工具…' })
     const reply = await queryBoxMapAssistantStream(text, context, aiConversationId, {
-        onProgress: (progress) => { pending.progress = progress },
-        onAnswerDelta: (delta) => { pending.progress = '正在流式生成回答…'; pending.content += delta },
-      }, request.signal)
-    Object.assign(pending, { loading: false, progress: '', content: '', reply })
-  } catch (error) {
-    if (request.signal.aborted) {
-      Object.assign(pending, { loading: false, progress: pending.content ? '已停止生成，已保留当前内容。' : '已停止生成。' })
-    } else {
-      const message = error instanceof Error ? error.message : '生成失败，请重试。'
-      Object.assign(pending, { loading: false, progress: message })
+      onProgress(progress) { if (current()) pending.progress = progress },
+      onAnswerDelta(delta) { if (current()) pending.content += delta },
+      onCard(block) {
+        if (!current()) return
+        const previous = pending.blocks!.find(b => b.blockId === block.blockId)
+        if (previous) previous.data = block.data
+        else pending.blocks!.push(block)
+      },
+    }, request.signal)
+    if (!current()) return
+    pending.reply = reply
+    pending.content = reply.answer || pending.content
+    if (!pending.blocks?.length && (reply.weather || reply.boxAnalysis || reply.priorityRanking || reply.boxList
+      || reply.boxStatistics || reply.transportMetrics || reply.overflowDuration || reply.residenceDuration)) {
+      pending.blocks = [{ blockId: 'complete', data: reply }]
     }
+    pending.progress = ''
+  } catch (error) {
+    pending.failed = true
+    pending.progress = request.signal.aborted ? '已停止生成' : error instanceof TypeError ? '连接中断，请重试。'
+      : error instanceof Error ? error.message : '生成失败，请重试。'
   } finally {
+    await nextTick()
+    observer.disconnect()
+    list?.removeEventListener('scroll', trackScroll)
+    pending.streaming = false
     if (activeAiRequest === request) {
+      followAnswer()
       activeAiRequest = undefined
       aiLoading.value = false
     }
-    await nextTick()
-    aiMessagesRef.value?.scrollTo({ top: aiMessagesRef.value.scrollHeight, behavior: 'smooth' })
   }
 }
 function stopAiResponse() {
@@ -1161,11 +1087,13 @@ function applyAiActions(actions: AiMapAction[]) {
   if (focus?.boxNo) {
     const box = boxes.value.find((item) => item.containerNo === focus.boxNo)
     if (box) selectBox(box)
+    else Message.info('当前地图没有该箱体的位置')
   }
 }
 function focusAiBox(boxNo: string) {
   const box = boxes.value.find((item) => item.containerNo === boxNo)
   if (box) selectBox(box)
+  else Message.info('当前地图没有该箱体的位置')
 }
 
 /** 「未匹配」箱体数量：乡镇=无乡镇归属；村庄=无村庄归属（跟随乡镇筛选级联，同 villageOptions） */
@@ -2146,9 +2074,9 @@ async function refreshMapData() {
 }
 let offBoxes: () => void
 let offPoints: () => void
-let boxRefreshTimer: ReturnType<typeof window.setInterval> | undefined
-let vehicleRefreshTimer: ReturnType<typeof window.setInterval> | undefined
-let residenceClockTimer: ReturnType<typeof window.setInterval> | undefined
+let boxRefreshTimer: number | undefined
+let vehicleRefreshTimer: number | undefined
+let residenceClockTimer: number | undefined
 function setupBoxRefreshTimer() {
   if (boxRefreshTimer) window.clearInterval(boxRefreshTimer)
   boxRefreshTimer = window.setInterval(() => { void loadFromCloud(true) }, boxRefreshMinutes.value * 60_000)
@@ -2212,7 +2140,7 @@ onMounted(async () => {
   // 仅更新已加载驻留时间的显示，不会请求后端。
   residenceClockTimer = window.setInterval(() => { residenceNow.value = Date.now() }, 60 * 1000)
 })
-onBeforeUnmount(() => { disposed = true; window.clearInterval(stayTimer); stopAiResize(); offBoxes?.(); offPoints?.(); if (boxRefreshTimer) window.clearInterval(boxRefreshTimer); if (vehicleRefreshTimer) window.clearInterval(vehicleRefreshTimer); if (residenceClockTimer) window.clearInterval(residenceClockTimer); closeVehicleInfo(); clearBoxOverlays(); clearVehicleOverlays(); map?.destroy(); closeHistoryTrack() })
+onBeforeUnmount(() => { disposed = true; stopAiResponse(); window.clearInterval(stayTimer); stopAiResize(); offBoxes?.(); offPoints?.(); if (boxRefreshTimer) window.clearInterval(boxRefreshTimer); if (vehicleRefreshTimer) window.clearInterval(vehicleRefreshTimer); if (residenceClockTimer) window.clearInterval(residenceClockTimer); closeVehicleInfo(); clearBoxOverlays(); clearVehicleOverlays(); map?.destroy(); closeHistoryTrack() })
 </script>
 
 <style scoped lang="scss">
@@ -2273,11 +2201,6 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(stayTimer); stopAi
 .location-summary { display: grid; gap: 5px; padding: 16px 0 12px; }.location-summary b { color: var(--color-text-1); font-size: 14px; }.matched-point { color: var(--color-text-2); font-size: 13px; }.vehicle-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 0 16px; }.vehicle-summary .section-label { flex-basis: 100%; }.transport-task-summary { margin-bottom: 16px; padding: 10px; border: 1px solid var(--color-primary-light-3); border-radius: 6px; background: var(--color-primary-light-1); }.transport-task-title { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: rgb(var(--primary-6)); font-size: 13px; font-weight: 600; }.transport-task-icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #165dff; color: #fff; font-size: 11px; }.transport-task-grid { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 6px 8px; font-size: 12px; }.transport-task-grid span { color: var(--color-text-3); }.transport-task-grid b { overflow: hidden; color: var(--color-text-2); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }.more-details { border-top: 1px solid var(--color-fill-2); }.more-details summary { padding: 12px 0; color: var(--color-text-2); font-size: 13px; cursor: pointer; }.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }.detail-grid-item { display: grid; gap: 3px; min-width: 0; }.detail-grid-item.full { grid-column: 1 / -1; }.detail-grid-item span { color: var(--color-text-3); font-size: 12px; white-space: nowrap; }.detail-grid-item b { overflow: hidden; color: var(--color-text-2); font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }.coordinate-block { display: grid; gap: 5px; margin: 12px 0; }.coordinate-block span { color: var(--color-text-3); font-size: 12px; }.coordinate-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.coordinate-title :deep(.arco-btn) { flex-shrink: 0; }.coordinate-block code { margin-bottom: 4px; padding: 6px; overflow-wrap: anywhere; border-radius: 3px; background: var(--color-fill-1); color: var(--color-text-2); font-size: 11px; }.matched-block { display: grid; gap: 6px; padding-top: 4px; }.matched-item { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--color-fill-2); }.matched-item b { color: var(--color-text-2); font-size: 13px; }.matched-item span { color: var(--color-text-3); font-size: 11px; }
 .modal-tip { margin-top: 0; color: var(--color-text-2); }.modal-tip code { padding: 1px 4px; background: var(--color-fill-2); }
 .residence-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 10px; border-radius: 4px; background: var(--color-primary-light-1); }.residence-summary span { color: var(--color-text-2); font-size: 12px; }.location-summary .residence-summary b { color: rgb(var(--primary-6)); font-size: 13px; }
-.ai-text-analysis { margin-top: 10px; border-top: 1px solid var(--color-border-2); }
-.ai-text-analysis summary { padding: 8px 0; color: var(--color-text-3); font-size: 12px; cursor: pointer; }
-.ai-text-analysis p { padding-top: 4px; font-size: 12px; line-height: 1.7; }
-.ai-residence-table th:nth-child(2), .ai-residence-table td:nth-child(2) { text-align: left; }
-.ai-residence-table th:nth-child(4), .ai-residence-table td:nth-child(4) { text-align: right; }
 .ai-progress { color: var(--color-text-3); font-size: 12px; }
 .ai-log-filters { margin-bottom: 14px; }.ai-query-log-table :deep(.arco-table-th) { padding: 9px 10px; color: var(--color-text-2); font-size: 12px; white-space: nowrap; }.ai-query-log-table :deep(.arco-table-td) { padding: 9px 10px; vertical-align: middle; font-size: 12px; }.ai-log-ellipsis { overflow: hidden; text-overflow: ellipsis; }.ai-log-two-lines { display: -webkit-box; color: var(--color-text-2); line-height: 18px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }.ai-log-time, .ai-log-duration { color: var(--color-text-2); white-space: nowrap; }.ai-query-log-table :deep(.arco-tag) { margin: 0; font-size: 11px; line-height: 20px; }
 .token-expired-banner { display: flex; align-items: center; gap: 6px; padding: 9px 14px; border: 1px solid var(--color-danger-light-3); border-radius: 4px; background: var(--color-danger-light-1); color: rgb(var(--danger-6)); font-size: 13px; }
@@ -2292,9 +2215,11 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(stayTimer); stopAi
 .ai-context { display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 6px 14px; overflow-x: auto; border-bottom: 1px solid var(--color-fill-2); background: var(--color-bg-2); color: var(--color-text-2); font-size: 10px; white-space: nowrap; }.ai-context-title { color: var(--color-text-3); }.ai-context > span:not(.ai-context-title) { padding: 2px 6px; border-radius: 3px; background: var(--color-primary-light-1); color: rgb(var(--primary-6)); }
 .ai-shortcuts { display: flex; gap: 6px; padding: 10px 14px; overflow-x: auto; border-bottom: 1px solid var(--color-fill-2); background: var(--color-primary-light-1); }.ai-shortcuts button { flex: 0 0 auto; padding: 4px 8px; border: 1px solid var(--color-primary-light-3); border-radius: 12px; background: var(--color-bg-2); color: rgb(var(--primary-6)); font-size: 11px; cursor: pointer; }.ai-shortcuts button:hover { background: var(--color-primary-light-1); }
 .ai-structured-answer, .ai-dispatch-guide { display: grid; gap: 9px; margin-top: 10px; }.ai-structured-answer > div { padding: 8px 10px; border-left: 3px solid #165dff; background: var(--color-primary-light-1); }.ai-structured-answer b, .ai-dispatch-guide b { color: var(--color-text-1); font-size: 12px; }.ai-structured-answer ul, .ai-structured-answer ol, .ai-guide-risks ul { display: grid; gap: 2px; margin: 5px 0 0; padding-left: 17px; color: var(--color-text-2); font-size: 11px; line-height: 17px; }.ai-dispatch-guide { overflow: hidden; border: 1px solid var(--color-warning-light-3); border-radius: 5px; background: var(--color-bg-2); }.ai-dispatch-guide > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 9px 10px; background: var(--color-warning-light-1); }.ai-dispatch-guide > header div { display: grid; gap: 2px; }.ai-dispatch-guide > header span, .ai-dispatch-guide footer { color: var(--color-text-3); font-size: 10px; line-height: 15px; }.ai-dispatch-guide :deep(.arco-tag) { flex: 0 0 auto; margin: 0; font-size: 10px; }.ai-guide-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 0 10px; }.ai-guide-row > span { color: var(--color-text-3); font-size: 11px; }.ai-guide-row p { margin: 0; color: var(--color-text-2); font-size: 11px; line-height: 17px; }.ai-guide-row button { margin: 0 4px 4px 0; padding: 2px 5px; border: 1px solid var(--color-primary-light-3); border-radius: 3px; background: var(--color-bg-2); color: rgb(var(--primary-6)); font-size: 10px; cursor: pointer; }.ai-guide-risks { margin: 0 10px; padding: 7px 8px; border-radius: 3px; background: var(--color-warning-light-1); }.ai-guide-risks b { color: rgb(var(--warning-6)); }.ai-dispatch-guide footer { padding: 8px 10px; border-top: 1px solid var(--color-fill-2); background: var(--color-fill-1); }.ai-focus-row { cursor: pointer; }.ai-focus-row:hover { background: var(--color-primary-light-1); }
-.ai-messages { flex: 1; min-height: 0; padding: 14px; overflow-y: auto; background: var(--color-fill-1); }.ai-message { display: flex; gap: 7px; margin-bottom: 12px; }.ai-message.user { justify-content: flex-end; }.ai-bubble { max-width: calc(100% - 31px); padding: 9px 11px; border-radius: 9px; background: var(--color-bg-2); color: var(--color-text-2); box-shadow: 0 1px 2px rgb(29 33 41 / 6%); font-size: 13px; line-height: 20px; }.ai-message.user .ai-bubble { max-width: 82%; background: #165dff; color: #fff; }.ai-bubble p { margin: 0; white-space: pre-wrap; }.ai-priority-ranking { display: grid; gap: 8px; margin-top: 10px; }.ai-priority-ranking > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-left: 3px solid #165dff; background: var(--color-primary-light-1); }.ai-priority-ranking > header div { display: grid; gap: 1px; }.ai-priority-ranking > header b { color: var(--color-text-1); font-size: 12px; }.ai-priority-ranking > header span { color: var(--color-text-2); font-size: 10px; line-height: 15px; }.ai-priority-ranking > header > em { flex: 0 0 auto; color: var(--color-text-3); font-size: 9px; font-style: normal; }.ai-priority-table-wrap, .ai-priority-bar-chart { overflow: hidden; border: 1px solid var(--color-primary-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-priority-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; }.ai-priority-table th { padding: 7px 6px; background: var(--color-primary-light-1); color: var(--color-text-3); font-size: 10px; font-weight: 500; text-align: left; }.ai-priority-table th:nth-child(1) { width: 35px; text-align: center; }.ai-priority-table th:nth-child(2) { width: 55px; }.ai-priority-table th:nth-child(4) { width: 58px; text-align: right; }.ai-priority-table td { min-width: 0; padding: 8px 6px; border-top: 1px solid var(--color-fill-2); color: var(--color-text-2); vertical-align: middle; }.ai-priority-table td:nth-child(1) { text-align: center; }.ai-priority-table td:nth-child(2) b { color: var(--color-text-1); font-size: 11px; white-space: nowrap; }.ai-priority-table td:nth-child(3) { overflow: hidden; color: var(--color-text-3); text-overflow: ellipsis; white-space: nowrap; }.ai-priority-table td:last-child { color: rgb(var(--primary-6)); text-align: right; white-space: nowrap; }.ai-priority-table td:last-child strong { font-size: 15px; line-height: 1; }.ai-priority-table td:last-child em { margin-left: 1px; color: rgb(var(--primary-6)); font-size: 9px; font-style: normal; }.ai-priority-rank { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; background: var(--color-primary-light-1); color: rgb(var(--primary-6)); font-size: 10px; font-weight: 700; }.ai-priority-bar-chart { display: grid; gap: 0; padding: 5px 9px; }.ai-priority-bar-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) 35px; align-items: center; gap: 7px; padding: 6px 0; }.ai-priority-bar-row > span { overflow: hidden; color: var(--color-text-2); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.ai-priority-bar-row i { height: 9px; overflow: hidden; border-radius: 999px; background: var(--color-border-2); }.ai-priority-bar-row b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #165dff, #4080ff); }.ai-priority-bar-row em { color: var(--color-text-2); font-size: 10px; font-style: normal; text-align: right; }.ai-evidence { display: grid; gap: 3px; margin: 8px 0 0; padding: 7px 0 0 16px; border-top: 1px solid var(--color-fill-2); color: var(--color-text-3); font-size: 11px; line-height: 17px; }.ai-sources { display: grid; gap: 3px; margin: 8px 0 0; padding: 7px 0 0 16px; border-top: 1px solid var(--color-fill-2); font-size: 11px; line-height: 17px; }.ai-sources a { color: rgb(var(--primary-6)); text-decoration: none; }.ai-sources a:hover { text-decoration: underline; }.ai-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; color: var(--color-text-3); font-size: 10px; }.ai-message-footer :deep(.arco-btn) { height: 20px; padding: 0 3px; font-size: 11px; }
+.ai-message.assistant .ai-bubble { flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.7; }
+.ai-writing { display:inline-block; height:6px; width:6px; border-radius:50%; background:rgb(var(--primary-6)); animation:ai-pulse 1s infinite alternate; }
+@keyframes ai-pulse { to { opacity:.3; } }
+.ai-messages { overflow-anchor:none; flex: 1; min-height: 0; padding: 14px; overflow-y: auto; background: var(--color-fill-1); }.ai-message { display: flex; gap: 7px; margin-bottom: 12px; }.ai-message.user { justify-content: flex-end; }.ai-bubble { max-width: calc(100% - 31px); padding: 9px 11px; border-radius: 9px; background: var(--color-bg-2); color: var(--color-text-2); box-shadow: 0 1px 2px rgb(29 33 41 / 6%); font-size: 13px; line-height: 20px; }.ai-message.user .ai-bubble { max-width: 82%; background: #165dff; color: #fff; }.ai-bubble p { margin: 0; white-space: pre-wrap; }.ai-sources { display: grid; gap: 3px; margin: 8px 0 0; padding: 7px 0 0 16px; border-top: 1px solid var(--color-fill-2); font-size: 11px; line-height: 17px; }.ai-sources a { color: rgb(var(--primary-6)); text-decoration: none; }.ai-sources a:hover { text-decoration: underline; }.ai-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; color: var(--color-text-3); font-size: 10px; }.ai-message-footer :deep(.arco-btn) { height: 20px; padding: 0 3px; font-size: 11px; }
 .ai-input { padding: 10px 12px; border-top: 1px solid var(--color-border-2); background: var(--color-bg-2); }.ai-textarea-wrap { position: relative; }.ai-input :deep(.arco-textarea-wrapper) { border-radius: 7px; }.ai-input :deep(textarea) { padding-right: 42px; font-size: 13px; }.ai-send-btn { position: absolute; right: 7px; bottom: 7px; z-index: 1; width: 26px; height: 26px; padding: 0; }.ai-send-btn :deep(.arco-icon) { font-size: 15px; }.ai-stop-icon { display: block; width: 10px; height: 10px; border-radius: 1px; background: currentcolor; }
-.ai-transport-visualization { display: grid; gap: 8px; margin-top: 10px; }.ai-transport-visualization > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-left: 3px solid #00b42a; background: var(--color-success-light-1); }.ai-transport-visualization > header b { color: var(--color-text-1); font-size: 12px; }.ai-transport-visualization > header span { color: var(--color-text-3); font-size: 10px; }.ai-transport-metrics { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; border: 1px solid var(--color-success-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-transport-metrics span { display: grid; gap: 2px; padding: 10px; }.ai-transport-metrics span + span { border-left: 1px solid var(--color-fill-2); }.ai-transport-metrics small { color: var(--color-text-3); font-size: 10px; }.ai-transport-metrics b { color: rgb(var(--success-6)); font-size: 20px; line-height: 1.1; }.ai-transport-metrics em { margin-left: 2px; color: rgb(var(--success-6)); font-size: 10px; font-style: normal; }.ai-transport-table-wrap { overflow: hidden; border: 1px solid var(--color-success-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-transport-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; }.ai-transport-table th { padding: 7px 8px; background: var(--color-success-light-1); color: var(--color-text-3); font-size: 10px; font-weight: 500; text-align: left; }.ai-transport-table th:nth-child(2), .ai-transport-table th:nth-child(3), .ai-transport-table td:nth-child(2), .ai-transport-table td:nth-child(3) { text-align: right; }.ai-transport-table td { overflow: hidden; padding: 8px; border-top: 1px solid var(--color-fill-2); color: var(--color-text-2); text-overflow: ellipsis; white-space: nowrap; }.ai-transport-line-chart { padding: 8px 10px 5px; border: 1px solid var(--color-success-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-transport-line-chart svg { display: block; width: 100%; height: 96px; overflow: visible; }.ai-transport-line-chart polyline { fill: none; stroke: #00b42a; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }.ai-transport-line-labels { display: flex; justify-content: space-between; color: var(--color-text-3); font-size: 9px; }.ai-transport-bars { display: grid; gap: 0; padding: 5px 9px; border: 1px solid var(--color-success-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-transport-bar-row { display: grid; grid-template-columns: 68px minmax(0, 1fr) 36px; align-items: center; gap: 7px; padding: 6px 0; }.ai-transport-bar-row > span { overflow: hidden; color: var(--color-text-2); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }.ai-transport-bar-row i { height: 8px; overflow: hidden; border-radius: 999px; background: var(--color-border-2); }.ai-transport-bar-row b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #00b42a, #7be188); }.ai-transport-bar-row em { color: var(--color-text-2); font-size: 10px; font-style: normal; text-align: right; }.ai-overflow-list { display: grid; max-height: 238px; overflow: auto; border: 1px solid var(--color-success-light-3); border-radius: 4px; background: var(--color-bg-2); }.ai-overflow-item { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 2px 8px; padding: 9px 10px; border-top: 1px solid var(--color-fill-2); }.ai-overflow-item:first-child { border-top: 0; }.ai-overflow-item b { grid-row: span 2; align-self: center; color: var(--color-text-1); font-size: 12px; white-space: nowrap; }.ai-overflow-item span { overflow: hidden; color: var(--color-text-2); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.ai-overflow-item em { color: rgb(var(--success-6)); font-size: 10px; font-style: normal; }.ai-data-unavailable { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--color-warning-light-3); border-radius: 4px; background: var(--color-warning-light-1); }.ai-data-unavailable b { color: rgb(var(--warning-6)); font-size: 11px; }.ai-data-unavailable span { color: var(--color-text-3); font-size: 10px; line-height: 16px; }
 .box-map-page :deep(.box-map-marker) { position: relative; min-width: 36px; height: 26px; padding: 0 8px; display: flex; align-items: center; justify-content: center; border: 1px solid #fff; border-radius: 4px; background: #165dff; box-shadow: 0 2px 6px rgb(29 33 41 / 28%); color: #fff; font-size: 12px; font-weight: 600; }
 .box-map-page :deep(.box-marker-new-badge) { position: absolute; top: -9px; right: -9px; z-index: 3; min-width: 18px; height: 18px; padding: 0 3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 2px solid #fff; border-radius: 9px; background: #b7eb8f; box-shadow: 0 1px 4px rgb(29 33 41 / 20%); color: #237804; font-size: 10px; font-weight: 700; line-height: 1; }
 .box-map-page :deep(.box-map-marker::after) { content: ''; position: absolute; bottom: -6px; left: 50%; width: 10px; height: 10px; border-right: 1px solid #fff; border-bottom: 1px solid #fff; background: inherit; transform: translateX(-50%) rotate(45deg); }.box-map-page :deep(.box-map-marker.transporting::before) { content: '运'; position: absolute; top: -9px; left: -9px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; border-radius: 50%; background: #165dff; box-shadow: 0 1px 4px rgb(29 33 41 / 25%); color: #fff; font-size: 10px; font-weight: 700; }.box-map-page :deep(.box-map-marker.warning) { background: #ff7d00; }.box-map-page :deep(.box-map-marker.overflow) { background: #f53f3f; }.box-map-page :deep(.box-map-marker.matched) { box-shadow: 0 0 0 3px #00b42a, 0 2px 6px rgb(29 33 41 / 28%); transform: scale(1.1); z-index: 1; }.box-map-page :deep(.box-map-marker.selected) { border: 2px solid #fff; box-shadow: 0 0 0 3px #165dff, 0 2px 6px rgb(29 33 41 / 28%); transform: scale(1.15); opacity: 1; z-index: 2; }
@@ -2350,7 +2275,7 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(stayTimer); stopAi
 }
 @media (max-width: 480px) { .ai-shortcuts { padding-right: 10px; padding-left: 10px; } }
 @media (max-width: 720px) { .history-overlay { inset: 10px; padding: 12px; }.history-layout { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 1fr) 190px; }.history-visits { border-top: 1px solid var(--color-border-2); border-left: 0; } }
-.ai-message-footer { display: flex; align-items: flex-start; flex-direction: column; gap: 3px; }.ai-message-actions { display: flex; align-items: center; gap: 4px; }
+.ai-message-footer { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }.ai-message-actions { display: flex; align-items: center; gap: 4px; }
 
 .box-map-page :global(.vehicle-map-marker i) { width: 9px; height: 9px; flex: none; border: 2px solid #fff; border-radius: 2px; box-shadow: 0 0 0 1px rgb(29 33 41 / 30%); transform: rotate(45deg); }
 .box-map-page :global(.vehicle-map-marker:not(.compact)) {

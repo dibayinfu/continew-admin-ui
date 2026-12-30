@@ -237,7 +237,7 @@ export interface AiReply {
   }
   boxStatistics?: AiBoxStatistics
   boxList?: AiBoxList
-  overflowDuration?: { status: string, items: AiOverflowDurationItem[] }
+  overflowDuration?: { status: string, totalCount?: number, items: AiOverflowDurationItem[] }
   /** 优先清运的确定性评分是否由后端成功返回。 */
   priorityRankingAvailable?: boolean
   queryDurationMs?: number
@@ -264,7 +264,13 @@ export function createAiConversationId() {
   return crypto.randomUUID().replace(/-/g, '')
 }
 
+export interface AiCardBlock {
+  blockId: string
+  data: Partial<AiReply>
+}
+
 export interface AiStreamCallbacks {
+  onCard?: (block: AiCardBlock) => void
   onProgress?: (message: string) => void
   onAnswerDelta?: (text: string) => void
 }
@@ -387,13 +393,13 @@ export async function queryBoxMapAssistant(question: string, context: AiQueryCon
 
 /** 后端 SSE：进度先到达，answer-delta 直接来自模型生成过程，complete 补齐结构化结果。 */
 export async function queryBoxMapAssistantStream(question: string, context: AiQueryContext, conversationId: string | undefined, callbacks: AiStreamCallbacks = {}, signal?: AbortSignal): Promise<AiReply> {
+  const collectorApiBaseUrl = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')
+  const response = await fetch(`${collectorApiBaseUrl}/api/ai/box-map/query/stream`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ question, context, conversationId }), signal,
+  })
+  if (!response.ok || !response.body) throw new Error('助手暂时不可用，请稍后重试。')
+  const reader = response.body.getReader()
   try {
-    const collectorApiBaseUrl = (import.meta.env.VITE_COLLECTOR_API_BASE_URL || '').replace(/\/$/, '')
-    const response = await fetch(`${collectorApiBaseUrl}/api/ai/box-map/query/stream`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ question, context, conversationId }), signal,
-    })
-    if (!response.ok || !response.body) throw new Error(await response.text())
-    const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
     let completed: AiReply | undefined
@@ -407,20 +413,20 @@ export async function queryBoxMapAssistantStream(question: string, context: AiQu
         const event = packet.match(/^event:\s*(.+)$/m)?.[1]
         const raw = packet.match(/^data:\s*(.+)$/m)?.[1]
         if (!event || !raw) continue
-        const data = JSON.parse(raw) as { message?: string, text?: string }
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        const data = JSON.parse(raw)
+        if (event === 'block-data' && typeof data.blockId === 'string' && data.data) callbacks.onCard?.(data)
         if (event === 'progress' && data.message) callbacks.onProgress?.(data.message)
         if (event === 'answer-delta' && data.text) callbacks.onAnswerDelta?.(data.text)
         if (event === 'complete') completed = data as AiReply
         if (event === 'error') throw new Error(data.message || 'AI 服务异常')
       }
-      if (done) break
+      if (done || completed) break
     }
     if (!completed) throw new Error('AI 流式响应未完成')
     return completed
-  } catch (error) {
-    // 用户主动停止时必须将 AbortError 抛回界面；不能降级为本地回答。
-    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
-    // 所有实时调度结论都必须来自后端工具结果，不能在浏览器伪造本地评分或回答。
-    throw error
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
 }

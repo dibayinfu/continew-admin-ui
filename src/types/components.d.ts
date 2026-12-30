@@ -137,6 +137,7 @@ declare module 'vue' {
     Icon500: typeof import('./../components/icons/Icon500.vue')['default']
     IconApps: typeof import('@arco-design/web-vue/es/icon')['IconApps']
     IconArrowFall: typeof import('@arco-design/web-vue/es/icon')['IconArrowFall']
+    IconArrowRight: typeof import('@arco-design/web-vue/es/icon')['IconArrowRight']
     IconArrowRise: typeof import('@arco-design/web-vue/es/icon')['IconArrowRise']
     IconArrowUp: typeof import('@arco-design/web-vue/es/icon')['IconArrowUp']
     IconBorders: typeof import('./../components/icons/IconBorders.vue')['default']

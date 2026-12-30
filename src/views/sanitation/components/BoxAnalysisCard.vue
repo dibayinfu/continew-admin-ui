@@ -11,22 +11,23 @@
         <span>连续满溢<b>{{ analysis.overflow?.overflowing === false ? '未满溢' : duration(analysis.overflow?.durationMinutes) }}</b></span>
       </div>
       <p class="location">{{ [analysis.residence?.townshipName, analysis.residence?.villageName, analysis.residence?.pointName].filter(Boolean).join(' · ') || '未匹配收集点' }}</p>
+      <template v-if="!compact">
       <div class="curve-title"><b>装载率变化</b><small>近 3 天 · 北京时间</small></div>
       <VChart v-if="hasSamples" class="curve" :option="option" :theme="appStore.theme === 'dark' ? 'dark' : undefined" autoresize />
       <p v-else class="missing">{{ analysis.fillHistory?.message || '该时段暂无有效装载率数据' }}</p>
-      <small class="curve-note" v-if="hasSamples">横轴：采集时间 · 纵轴：装载率（0–100%）。悬停查看，拖动底部缩放。缺测及超过 1 小时的采集间隔断线显示。</small>
-      <p v-if="hasSamples && analysis.fillHistory?.summary" class="location">有效采集 {{ analysis.fillHistory.summary.validCount }} 个点 · 装载率范围 {{ percent(analysis.fillHistory.summary.minFillLevel) }}～{{ percent(analysis.fillHistory.summary.maxFillLevel) }}</p>
+      <small class="curve-note" v-if="hasSamples">缺测或间隔超过 1 小时处断线</small>
+
       <p v-if="analysis.fillHistory?.summary?.validCount === 1" class="missing">只有一个有效数据点，暂不能判断变化趋势。</p>
       <p v-if="analysis.fillHistory?.truncated" class="missing">数据较多，仅展示最近 2000 个采集点；分析以展示时段为准。</p>
+      </template>
+      <details v-if="analysis.transport?.items?.length"><summary>运输任务 · {{ analysis.transport.items.length }} 条</summary>
       <div class="curve-title"><b>运输任务</b><small>最多 5 条 · 未完成优先</small></div>
       <div v-for="(task, index) in analysis.transport?.items || []" :key="`${task.taskNo}-${index}`" class="task">
         <span>{{ task.taskNo || '未记录单号' }}<b>{{ task.statusName || task.taskStatus || '状态未知' }}</b></span>
         <small>{{ task.vehicleNo || '未记录车辆' }} · 同步 {{ task.dataUpdatedAt ? timeLabel(task.dataUpdatedAt) : '时间未知' }}</small>
       </div>
-      <p v-if="!analysis.transport?.items?.length" class="missing">{{ analysis.transport?.message || '暂无运输任务数据' }}</p>
-      <p v-if="analysis.transport?.truncated" class="missing">还有更多运输任务未展示。</p>
-      <p v-if="analysis.residence?.status !== 'SUPPORTED'" class="missing">停留时长：{{ analysis.residence?.message || '暂无数据' }}</p>
-      <p v-if="analysis.overflow?.status !== 'SUPPORTED'" class="missing">满溢时长：{{ analysis.overflow?.message || '暂无数据' }}</p>
+      <small v-if="analysis.transport?.truncated">仅显示最近 5 条</small>
+      </details>
     </template>
   </section>
 </template>
@@ -43,7 +44,7 @@ import { beijingDateTime, parseBeijingDateTime } from '@/utils/beijing-time'
 import type { AiBoxAnalysis } from '../box-map-ai'
 
 use([LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
-const props = defineProps<{ analysis: AiBoxAnalysis }>()
+const props = defineProps<{ analysis: AiBoxAnalysis, compact?: boolean }>()
 const appStore = useAppStore()
 function timeLabel(value: string) { return value.replace('T', ' ').slice(5, 16) }
 function percent(value?: number | null) { return value != null && Number.isFinite(value) && value >= 0 && value <= 100 ? `${value.toFixed(1)}%` : '未知' }
@@ -82,20 +83,21 @@ const option = computed(() => {
     },
     yAxis: { type: 'value', name: '装载率', min: 0, max: 100, interval: 25, axisLabel: { fontSize: 10, formatter: '{value}%' } },
     dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 4, labelFormatter: (value: number) => timeLabel(beijingDateTime(new Date(value))) }],
-    series: [{ type: 'line', data, smooth: false, connectNulls: false, showSymbol: samples.value.length <= 30, symbolSize: 6, lineStyle: { width: 2, color: '#165dff' }, itemStyle: { color: '#165dff' } }],
+    series: [{ type: 'line', data, smooth: false, connectNulls: false, areaStyle: { opacity: 0.07 }, showSymbol: samples.value.length <= 30, symbolSize: 6, lineStyle: { width: 2, color: '#165dff' }, itemStyle: { color: '#165dff' } }],
   }
 })
 </script>
 
 <style scoped>
+summary { cursor:pointer; font-size:12px; color:rgb(var(--primary-6)); }
 .box-analysis { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px solid var(--color-border-2); border-radius: 6px; background: var(--color-bg-2); }
 header, .curve-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 b { color: var(--color-text-1); font-size: 12px; }
-small { color: var(--color-text-3); font-size: 10px; }
+small { color: var(--color-text-3); font-size: 11px; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .facts span { display: grid; gap: 4px; padding: 8px; background: var(--color-fill-1); color: var(--color-text-3); font-size: 11px; }
 .facts b { font-size: 14px; }
-.curve { width: 100%; height: 230px; min-width: 0; }
+.curve { width: 100%; height: 204px; min-width: 0; }
 .curve-note { line-height: 1.6; }
 .location, .missing { margin: 0; font-size: 11px; line-height: 1.6; color: var(--color-text-3); }
 .task { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--color-fill-2); }
